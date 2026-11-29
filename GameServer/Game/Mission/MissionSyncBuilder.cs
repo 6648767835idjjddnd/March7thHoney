@@ -73,6 +73,9 @@ public static class MissionSyncBuilder
         IReadOnlyList<MissionCustomValueRecord>? records)
     {
         if (mainId <= 0 || records == null || records.Count == 0) return;
+        // A request may repeat a main id. The response must carry one wrapper per main, matching the
+        // per-main replacement rule used by AttachCustomValues for pushes.
+        if (target.Any(value => value.MainMissionId == (uint)mainId)) return;
         var list = new ONHKODAFEMH();
         foreach (var record in records)
             list.CustomValueList.Add(ToProto(record));
