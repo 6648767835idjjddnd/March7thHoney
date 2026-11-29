@@ -301,6 +301,34 @@ async Task<List<(ushort CmdId, byte[] Payload)>> Drain(CaptureTransport transpor
     capture.Connection.DisposeConversation();
 }
 
+// Literal opcode/field assertions: the constants and the packets must both come from the current
+// 4.8 protocol, not from the 4.7 numbers used by the development source tree.
+Check("Story Line opcodes match the 4.8 dump",
+    CmdIds.StoryLineTrialAvatarChangeScNotify == 6207 &&
+    CmdIds.GetStoryLineInfoScRsp == 6254 &&
+    CmdIds.GetStoryLineInfoCsReq == 6283 &&
+    CmdIds.StoryLineInfoScNotify == 6296);
+Check("trial list field numbers match the 4.8 dump",
+    GetStoryLineInfoScRsp.TrialAvatarIdListFieldNumber == 2 &&
+    StoryLineInfoScNotify.TrialAvatarIdListFieldNumber == 10);
+
+{
+    var p = await NewPlayer(910_007);
+    var c = AttachCapture(p);
+    await c.Connection.SendPacket(new PacketGetStoryLineInfoScRsp(p));
+    Check("Story Line response carries 6254 on the wire",
+        (await Drain(c.Transport)).Count(frame => frame.CmdId == 6254) == 1);
+    c.Connection.DisposeConversation();
+}
+{
+    var p = await NewPlayer(910_008);
+    var c = AttachCapture(p);
+    await c.Connection.SendPacket(new PacketStoryLineInfoScNotify(p));
+    Check("Story Line info notify carries 6296 on the wire",
+        (await Drain(c.Transport)).Count(frame => frame.CmdId == 6296) == 1);
+    c.Connection.DisposeConversation();
+}
+
 Console.WriteLine($"Trial avatar regression checks: {checks}, failures: {failures.Count}");
 foreach (var failure in failures) Console.WriteLine("FAILED: " + failure);
 Environment.ExitCode = failures.Count == 0 ? 0 : 1;
