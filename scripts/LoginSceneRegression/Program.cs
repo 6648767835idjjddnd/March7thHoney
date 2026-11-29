@@ -3103,6 +3103,21 @@ using (var clientPeer = new KcpConversation(endpoint, inbound, options))
     }
 
     var rogueInst = roguePlayer.RogueManager.RogueInstance!;
+    // The portal-open path is gated on a cleared room. Keep the monsters in the scene (the battle case below
+    // still needs them) but mark them defeated, as a real battle win would, before injecting the draft.
+    foreach (var monster in rogueRoomScene.Entities.Values.OfType<EntityMonster>())
+        typeof(EntityMonster).GetProperty(nameof(EntityMonster.IsAlive),
+            BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)!.SetValue(monster, false);
+    // The run-start Trailblaze offer still takes priority over any buff draft. Answer its fragment branch
+    // through the real handler so the later draft is the pending action the server reports.
+    if (rogueInst.BonusOffer.Count > 0)
+    {
+        var fragmentOfferId = rogueInst.BonusOffer.FirstOrDefault(id => id is 1 or 4);
+        if (fragmentOfferId > 0)
+            await SentFrames(() => new HandlerHandleRogueCommonPendingActionCsReq().OnHandle(rogueConnection, [],
+                new OFEDNNJIJFL { ILHBOODLNOH = new CIBMBDDOGBH { OOMKNHFIGAF = (uint)fragmentOfferId } }
+                    .ToByteArray()));
+    }
     // Any level-1 blessing rows: the draft mechanics, not the pool contents, are under test here.
     var draftPool = GameData.RogueBuffData.Values.Where(buff => buff.MazeBuffLevel == 1).Take(5).ToList();
     rogueInst.BuffSelect = RogueBuffSelectMenu.Create(rogueInst, draftPool);
