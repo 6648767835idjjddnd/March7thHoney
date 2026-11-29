@@ -15,7 +15,7 @@ dotnet run --project scripts/StoryLineLifecycleRegression/StoryLineLifecycleRegr
 dotnet run --project scripts/TrialAvatarRegression/TrialAvatarRegression.csproj -c Release
 ```
 
-Expect `Story Line lifecycle checks: 58, failures: 0` and `Trial avatar regression checks: 21, failures: 0`. Both suites are part of `scripts/verify-security.py`, so CI runs them with the other resource-free regressions.
+Expect `Story Line lifecycle checks: 58, failures: 0` and `Trial avatar regression checks: 25, failures: 0`. Both suites are part of `scripts/verify-security.py`, so CI runs them with the other resource-free regressions.
 
 ## Prerequisites
 

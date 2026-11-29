@@ -15,7 +15,7 @@ dotnet run --project scripts/StoryLineLifecycleRegression/StoryLineLifecycleRegr
 dotnet run --project scripts/TrialAvatarRegression/TrialAvatarRegression.csproj -c Release
 ```
 
-预期输出分别为 `Story Line lifecycle checks: 58, failures: 0` 与 `Trial avatar regression checks: 21, failures: 0`。两组测试均已加入 `scripts/verify-security.py`，因此 CI 会与其他无需资源的回归测试一并执行。
+预期输出分别为 `Story Line lifecycle checks: 58, failures: 0` 与 `Trial avatar regression checks: 25, failures: 0`。两组测试均已加入 `scripts/verify-security.py`，因此 CI 会与其他无需资源的回归测试一并执行。
 
 ## 前置条件
 
