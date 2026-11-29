@@ -1023,11 +1023,21 @@ public partial class MissionManager(PlayerInstance player) : BasePlayerManager<M
     {
         if (!Enabled || mainMissionId <= 0 || string.IsNullOrEmpty(key)) return;
 
+        // The client update path resolves the slot index from the declared name. Finish actions write the
+        // same named records, so use the declared index as well; otherwise an authored value would reach the
+        // client with index 0 while the main declares a real slot (for example LoadGroup_1 -> 1).
+        GameData.MainMissionData.TryGetValue(mainMissionId, out var mainExcel);
+        var declaredSlots = mainExcel?.MissionInfo?.MissionCustomValueList;
+        var slot = declaredSlots?.Find(x => x.Name == key);
+        var declaredIndex = slot != null && slot.Index >= 0 ? (uint)slot.Index : 0u;
+
         var records = Data.MainMissionCustomValues.GetOrAdd(mainMissionId, _ => new List<MissionCustomValueRecord>());
         var index = records.FindIndex(record => string.Equals(record.Key, key, StringComparison.Ordinal));
-        // Finish-action keys are authored, but keep the same per-main bound as client reports so a
-        // misconfigured mission cannot grow a player's save without limit.
-        if (index < 0 && records.Count >= MaxCustomValuesPerMain) return;
+        // MaxCustomValuesPerMain bounds undeclared client input. Authored keys must still fit the slots the
+        // main declares: some mains declare more than the generic limit and dropping those writes would
+        // silently break their finish actions.
+        var limit = Math.Max(MaxCustomValuesPerMain, declaredSlots?.Count ?? 0);
+        if (index < 0 && records.Count >= limit) return;
 
         if (index >= 0)
         {
@@ -1037,14 +1047,14 @@ public partial class MissionManager(PlayerInstance player) : BasePlayerManager<M
             var summed = (ulong)record.CustomValue + value;
             records[index] = new MissionCustomValueRecord
             {
-                Index = record.Index,
+                Index = slot != null ? declaredIndex : record.Index,
                 Key = key,
                 CustomValue = add ? (summed > uint.MaxValue ? uint.MaxValue : (uint)summed) : value
             };
         }
         else
         {
-            records.Add(new MissionCustomValueRecord { Key = key, CustomValue = value });
+            records.Add(new MissionCustomValueRecord { Index = declaredIndex, Key = key, CustomValue = value });
         }
 
         MarkDirty();
