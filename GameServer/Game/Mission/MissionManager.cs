@@ -13,6 +13,7 @@ using March7thHoney.GameServer.Game.DailyActive;
 using March7thHoney.GameServer.Game.Mission.FinishAction;
 using March7thHoney.GameServer.Game.Mission.FinishType;
 using March7thHoney.GameServer.Game.Player;
+using March7thHoney.GameServer.Game.Player.Components;
 using March7thHoney.GameServer.Game.Scene;
 using March7thHoney.GameServer.Game.Scene.Entity;
 using March7thHoney.GameServer.Game.LevelTasks;
@@ -471,6 +472,9 @@ public partial class MissionManager(PlayerInstance player) : BasePlayerManager<M
             await HandleFinishType(MissionFinishTypeEnum.FinishDailyMissionCnt);
         }
 
+        // A control handover belongs to the mission flow: never leave the player attached to a FakePlayer
+        // after the main mission ends, including when it was force-finished by a command.
+        Player.GetComponentOrDefault<RemoteControlComponent>()?.ClearRemoteControl();
         await Player.RaidManager!.CheckIfLeaveRaid();
     }
 
@@ -1357,6 +1361,9 @@ public partial class MissionManager(PlayerInstance player) : BasePlayerManager<M
 
     public async ValueTask OnPlayerChangeScene()
     {
+        // FakePlayer control is scene-bound; a transfer invalidates the previous handover.
+        Player.GetComponentOrDefault<RemoteControlComponent>()?.ClearRemoteControl();
+
         foreach (var id in GetRunningSubMissionIdList())
         {
             var info = GetSubMissionInfo(id);

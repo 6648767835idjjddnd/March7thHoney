@@ -15,6 +15,7 @@ namespace March7thHoney.Data.Config.Task;
 [MemoryPackUnion(7, typeof(ByIsContainAdventureModifier))]
 [MemoryPackUnion(8, typeof(AdvByCompareDynamicValue))]
 [MemoryPackUnion(9, typeof(AdvByContainBehaviorFlag))]
+[MemoryPackUnion(10, typeof(ByHeroGender))]
 public abstract partial class PredicateConfigInfo : TaskConfigInfo
 {
     public bool Inverse { get; set; } = false;
