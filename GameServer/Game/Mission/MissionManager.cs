@@ -189,7 +189,12 @@ public partial class MissionManager(PlayerInstance player) : BasePlayerManager<M
         MissionSyncBuilder.Finalize(sync);
         await Player.SendPacket(new PacketPlayerSyncScNotify(sync));
 
-        return await AcceptMainMission(missionId, sendPacket);
+        var accepted = await AcceptMainMission(missionId, sendPacket);
+        // A forced re-accept is a server-authoritative change of the tracked objective. Use the same
+        // response a client track request receives, otherwise the navigator keeps the previous mission
+        // until the client happens to re-pull mission data.
+        await SetTrackingMainMissionId(missionId, sendPacket);
+        return accepted;
     }
 
     /// <summary>
@@ -1107,6 +1112,26 @@ public partial class MissionManager(PlayerInstance player) : BasePlayerManager<M
 
         Data.SubMissionProgressDict.TryGetValue(missionId, out var progress);
         return progress;
+    }
+
+    /// <summary>
+    ///     Server-authoritative tracked-mission assignment: persist the new value and answer on the same
+    ///     opcode a client track request uses, so a forced start/re-accept does not leave the navigator
+    ///     on a stale mission until the client re-pulls mission data.
+    /// </summary>
+    /// <remarks>
+    ///     Pushes even when the stored value already matches: a repeated start must re-assert the tracker
+    ///     for a client that never applied an earlier push. Internal repair paths pass sendPacket: false
+    ///     so they do not emit an unsolicited response during login.
+    /// </remarks>
+    public async ValueTask SetTrackingMainMissionId(int missionId, bool sendPacket = true)
+    {
+        var data = Data;
+        var prev = data.TrackingMainMissionId;
+        data.TrackingMainMissionId = missionId;
+        MarkDirty();
+        if (sendPacket)
+            await Player.SendPacket(new PacketUpdateTrackMainMissionIdScRsp(prev, missionId));
     }
 
     /// <summary>

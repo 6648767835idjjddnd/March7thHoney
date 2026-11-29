@@ -1,6 +1,7 @@
 using March7thHoney.Data;
 using March7thHoney.Data.Activity;
 using March7thHoney.Data.Excel;
+using March7thHoney.Database;
 using March7thHoney.Enums.Mission;
 using March7thHoney.GameServer.Game.Player;
 using March7thHoney.Kcp;
@@ -12,12 +13,19 @@ public class PacketGetMissionDataScRsp : BasePacket
 {
     public PacketGetMissionDataScRsp(PlayerInstance player) : base(CmdIds.GetMissionDataScRsp)
     {
-        var trackMissionId = player.MissionManager!.Data.TrackingMainMissionId;
+        var storedTrackId = player.MissionManager!.Data.TrackingMainMissionId;
+        var trackMissionId = storedTrackId;
         if (trackMissionId <= 0 || player.MissionManager.GetMainMissionStatus(trackMissionId) != MissionPhaseEnum.Accept)
             // Same auto-select rule as UpdateTrackMainMissionCsReq: never land on a hidden
             // Branch/Gap transition mission, and follow NextTrackMainMission after a beat closes.
             trackMissionId = player.MissionManager.ResolveTrackingMainMissionId(0);
-        player.MissionManager.Data.TrackingMainMissionId = trackMissionId;
+        if (trackMissionId != storedTrackId)
+        {
+            // This query path was the only assignment that skipped persistence. The response below
+            // already carries the resolved id, so no extra tracker response is needed here.
+            player.MissionManager.Data.TrackingMainMissionId = trackMissionId;
+            DatabaseHelper.MarkDirty(player.Uid);
+        }
 
         var proto = new GetMissionDataScRsp
         {

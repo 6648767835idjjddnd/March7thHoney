@@ -1,5 +1,4 @@
 using March7thHoney.Data;
-using March7thHoney.Database;
 using March7thHoney.Enums.Mission;
 using March7thHoney.Enums.Scene;
 using March7thHoney.GameServer.Game.Scene.Entity;
@@ -46,8 +45,8 @@ public partial class MissionManager
         }
 
         await AcceptMainMission(4030001, false);
-        Data.TrackingMainMissionId = 4030001;
-        DatabaseHelper.MarkDirty(Player.Uid);
+        // Login repair stays silent: no unsolicited tracker response while the client is still loading.
+        await SetTrackingMainMissionId(4030001, sendPacket: false);
         Logger.Debug($"uid {Player.Uid}: resumed skipped Rogue tutorial 4030001; previous rewards retained.");
         return true;
     }
