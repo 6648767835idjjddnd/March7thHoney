@@ -9,6 +9,7 @@ using March7thHoney.GameServer.Game.Player;
 using March7thHoney.GameServer.Game.Player.Components;
 using March7thHoney.Proto;
 using MemoryPack;
+using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 
 // Remote-control regression: graph configuration, gender predicate and authoritative session state.
@@ -69,7 +70,8 @@ Check("tag 36 still decodes as FinishPerformanceMission",
         new FinishPerformanceMission { Type = "RPG.GameCore.FinishPerformanceMission" })) is
         FinishPerformanceMission);
 
-// 4. Runtime dispatch through the real level-graph entry point; no reflection-based registration is involved.
+// 4. Runtime dispatch through the real level-graph entry point. LevelTask resolves handlers by name with
+// cached GetMethod delegates; there is no source-generated task registry to bypass.
 var player = new PlayerInstance(new PlayerData { Uid = 80001 });
 var state = new RemoteControlComponent(player);
 player.Components.Add(state);
@@ -141,5 +143,135 @@ Check("existing TriggerPerformance task still resolves",
         """{"Type":"RPG.GameCore.TriggerPerformance","PerformanceType":"D","PerformanceID":104367106}"""))
         is TriggerPerformance { PerformanceID: 104367106 });
 
+// 7. Component lifecycle: invalid targets, repeated activation, entity changes and scoped cleanup.
+static PlayerRemoteControlOtherEntity Rc(int id) => new()
+{
+    Type = "RPG.GameCore.PlayerRemoteControlOtherEntity",
+    SpecialNPCID = id
+};
+static SubMissionData Sub(int id, int main = 0) => new(id)
+{
+    MainMissionId = main,
+    SubMissionInfo = new SubMissionInfo { ID = id }
+};
+
+var bare = new PlayerInstance(new PlayerData { Uid = 80002 });
+Check("component is absent before player wiring", bare.GetComponentOrDefault<RemoteControlComponent>() is null);
+new LevelTask(bare).TriggerInitAct(new LevelInitSequeceConfigInfo { TaskList = [Rc(16002)] }, Sub(1));
+Check("handover without a component is a safe no-op", bare.GetComponentOrDefault<RemoteControlComponent>() is null);
+
+var p2 = new PlayerInstance(new PlayerData { Uid = 80003 });
+var s2 = new RemoteControlComponent(p2);
+p2.Components.Add(s2);
+var t2 = new LevelTask(p2);
+
+t2.TriggerInitAct(new LevelInitSequeceConfigInfo { TaskList = [Rc(0), Rc(-1)] }, Sub(2));
+Check("invalid targets leave a clean state empty",
+    s2.RemoteControlledNpcId == 0 && s2.RemoteControlSubMissionId == 0 && s2.RemoteControlMainMissionId == 0);
+
+t2.TriggerInitAct(new LevelInitSequeceConfigInfo { TaskList = [Rc(16002)] }, Sub(2, 1043714));
+t2.TriggerInitAct(new LevelInitSequeceConfigInfo { TaskList = [Rc(16002)] }, Sub(3, 1043714));
+Check("repeated activation keeps one handover with the latest scope",
+    s2.RemoteControlledNpcId == 16002 && s2.RemoteControlSubMissionId == 3 &&
+    s2.RemoteControlMainMissionId == 1043714);
+
+t2.TriggerInitAct(new LevelInitSequeceConfigInfo { TaskList = [Rc(16003)] }, Sub(4, 1054418));
+Check("changing entity replaces target and scope",
+    s2.RemoteControlledNpcId == 16003 && s2.RemoteControlSubMissionId == 4 &&
+    s2.RemoteControlMainMissionId == 1054418);
+
+t2.TriggerInitAct(new LevelInitSequeceConfigInfo { TaskList = [Rc(16004)] }, null!);
+Check("scene/group graph records a zero mission scope",
+    s2.RemoteControlledNpcId == 16004 && s2.RemoteControlSubMissionId == 0 &&
+    s2.RemoteControlMainMissionId == 0);
+
+s2.ClearRemoteControl(999);
+Check("an unrelated mission clear preserves the handover", s2.RemoteControlledNpcId == 16004);
+s2.ClearRemoteControl(1043714);
+Check("a mission-scoped clear preserves a group-origin handover", s2.RemoteControlledNpcId == 16004);
+
+t2.TriggerInitAct(new LevelInitSequeceConfigInfo { TaskList = [Rc(16002)] }, Sub(5, 1043714));
+s2.ClearRemoteControl(1043714);
+Check("the owning mission clear releases the handover",
+    s2.RemoteControlledNpcId == 0 && s2.RemoteControlSubMissionId == 0 &&
+    s2.RemoteControlMainMissionId == 0);
+
+s2.ClearRemoteControl();
+s2.ClearRemoteControl();
+Check("repeated cleanup is idempotent",
+    s2.RemoteControlledNpcId == 0 && s2.RemoteControlSubMissionId == 0 &&
+    s2.RemoteControlMainMissionId == 0);
+
+// 8. Predicate values not present in the shipped graphs.
+t2.TriggerInitAct(new LevelInitSequeceConfigInfo
+{
+    TaskList =
+    [
+        new PredicateTaskList
+        {
+            Type = "RPG.GameCore.PredicateTaskList",
+            Predicate = new ByHeroGender
+            {
+                Type = "RPG.GameCore.ByHeroGender",
+                Gender = GenderTypeEnum.GENDER_NONE
+            },
+            SuccessTaskList = [Rc(17001)],
+            FailedTaskList = [Rc(17002)]
+        }
+    ]
+}, Sub(6));
+Check("GENDER_NONE takes the failed branch", s2.RemoteControlledNpcId == 17002);
+
+var invalidGenderRejected = false;
+try
+{
+    PredicateConfigInfo.LoadFromJsonObject(JObject.Parse(
+        """{"Type":"RPG.GameCore.ByHeroGender","Gender":"NOPE"}"""));
+}
+catch (JsonSerializationException)
+{
+    invalidGenderRejected = true;
+}
+Check("an invalid gender name is rejected instead of becoming MAN", invalidGenderRejected);
+
+// 9. Session-only state and the full MemoryPack tag space of both unions.
+Check("RemoteControlComponent is not persisted with the player",
+    !typeof(RemoteControlComponent).IsDefined(typeof(MemoryPackableAttribute), false) &&
+    typeof(PlayerData).GetProperties().All(property =>
+        property.Name is not ("RemoteControlledNpcId" or "RemoteControlSubMissionId" or
+            "RemoteControlMainMissionId")));
+
+var serialize = typeof(TagProbe).GetMethod(nameof(TagProbe.S))!;
+var deserialize = typeof(TagProbe).GetMethod(nameof(TagProbe.D))!;
+foreach (var (baseType, expectedMax) in new[] { (typeof(TaskConfigInfo), 38), (typeof(PredicateConfigInfo), 10) })
+{
+    var unions = baseType.GetCustomAttributesData()
+        .Where(attribute => attribute.AttributeType == typeof(MemoryPackUnionAttribute))
+        .Select(attribute => (Tag: (ushort)attribute.ConstructorArguments[0].Value!,
+            Type: (Type)attribute.ConstructorArguments[1].Value!))
+        .ToList();
+    Check($"{baseType.Name}: MemoryPack tags are unique",
+        unions.Select(value => value.Tag).Distinct().Count() == unions.Count);
+    Check($"{baseType.Name}: MemoryPack tags cover 0..{expectedMax}",
+        unions.Select(value => (int)value.Tag).OrderBy(value => value)
+            .SequenceEqual(Enumerable.Range(0, expectedMax + 1)));
+    var allRoundTrip = true;
+    foreach (var (tag, type) in unions)
+    {
+        var tagBytes = (byte[])serialize.MakeGenericMethod(baseType)
+            .Invoke(null, [Activator.CreateInstance(type)!])!;
+        var back = deserialize.MakeGenericMethod(baseType).Invoke(null, [tagBytes]);
+        if (tagBytes[0] != (byte)tag || back?.GetType() != type) allRoundTrip = false;
+    }
+    Check($"{baseType.Name}: all {unions.Count} union tags round-trip", allRoundTrip);
+}
+
 Console.WriteLine($"\n{checks - failures.Count}/{checks} checks passed");
 return failures.Count == 0 ? 0 : 1;
+
+// Generic helpers used by the MemoryPack tag sweep above; top-level statements cannot declare generic methods.
+static class TagProbe
+{
+    public static byte[] S<T>(object value) => MemoryPackSerializer.Serialize<T>((T)value);
+    public static object? D<T>(byte[] bytes) => MemoryPackSerializer.Deserialize<T>(bytes);
+}
