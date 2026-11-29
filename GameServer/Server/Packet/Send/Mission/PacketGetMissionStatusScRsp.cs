@@ -1,4 +1,5 @@
 using March7thHoney.Enums.Mission;
+using March7thHoney.GameServer.Game.Mission;
 using March7thHoney.GameServer.Game.Player;
 using March7thHoney.Kcp;
 using March7thHoney.Proto;
@@ -14,6 +15,10 @@ public class PacketGetMissionStatusScRsp : BasePacket
 
         foreach (var item in req.MainMissionIdList)
         {
+            var customValues = player.MissionManager!.GetMainMissionCustomValues((int)item);
+            if (customValues.Count > 0)
+                MissionSyncBuilder.FillMainMissionMcvList(proto.MainMissionMcvList, (int)item, customValues);
+
             // The hub mission of an activity's standing entrance stays open for the client even though it
             // reads as finished here; calling it finished would unload the entrance NPC's group.
             var status = player.MissionManager!.GetMainMissionStatus((int)item);

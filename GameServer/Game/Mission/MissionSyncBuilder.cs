@@ -66,6 +66,24 @@ public static class MissionSyncBuilder
     }
 
     /// <summary>
+    ///     Fills the GetMissionStatusScRsp custom-value field from stored records. The field uses the
+    ///     MainMissionCustomValue wrapper (main id + ONHKODAFEMH), unlike MainMission.custom_value_list.
+    /// </summary>
+    public static void FillMainMissionMcvList(ICollection<MainMissionCustomValue> target, int mainId,
+        IReadOnlyList<MissionCustomValueRecord>? records)
+    {
+        if (mainId <= 0 || records == null || records.Count == 0) return;
+        var list = new ONHKODAFEMH();
+        foreach (var record in records)
+            list.CustomValueList.Add(ToProto(record));
+        target.Add(new MainMissionCustomValue
+        {
+            MainMissionId = (uint)mainId,
+            CustomValueList = list
+        });
+    }
+
+    /// <summary>
     ///     Collapses duplicate sub records to the last one and drops new-sub ids that already finished
     ///     in this same change.
     /// </summary>

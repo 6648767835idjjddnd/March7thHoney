@@ -521,7 +521,7 @@ public partial class MissionManager(PlayerInstance player) : BasePlayerManager<M
                 true);
 
         if (mainMission.MissionInfo != null)
-            await HandleFinishAction(mainMission.MissionInfo, missionId);
+            await HandleFinishAction(mainMission.MissionInfo, missionId, mainMissionId);
 
         // Get if it should finish main mission
         // get current main mission
@@ -614,19 +614,26 @@ public partial class MissionManager(PlayerInstance player) : BasePlayerManager<M
             await Player.SendPacket(new PacketHeartDialScriptChangeScNotify(HeartDialUnlockStatus.UnlockAll));
     }
 
-    public async ValueTask HandleFinishAction(MissionInfo info, int subMissionId)
+    public async ValueTask HandleFinishAction(MissionInfo info, int subMissionId, int mainMissionId = 0)
     {
         var subMission = info.SubMissionList.Find(x => x.ID == subMissionId);
         if (subMission == null) return;
 
-        foreach (var action in subMission.FinishActionList ?? []) await HandleFinishAction(action);
+        // FinishSubMission already resolved the authoritative parent id from GameData. Fall back to the
+        // same source for any caller that has not supplied it; MissionInfo.MainMissionID is only set by
+        // the optional override loader and is zero for normally loaded mission graphs.
+        if (mainMissionId <= 0 && GameData.SubMissionInfoData.TryGetValue(subMissionId, out var subData))
+            mainMissionId = subData.MainMissionId;
+
+        foreach (var action in subMission.FinishActionList ?? []) await HandleFinishAction(action, mainMissionId);
     }
 
-    public async ValueTask HandleFinishAction(FinishActionInfo actionInfo)
+    public async ValueTask HandleFinishAction(FinishActionInfo actionInfo, int mainMissionId = 0)
     {
         ActionHandlers.TryGetValue(actionInfo.FinishActionType, out var handler);
         if (handler != null)
-            await handler.OnHandle(actionInfo.FinishActionPara, actionInfo.FinishActionParaString, Player);
+            await handler.OnHandle(actionInfo.FinishActionPara, actionInfo.FinishActionParaString, Player,
+                mainMissionId);
     }
 
     public async ValueTask HandleMissionReward(int mainMissionId)
@@ -989,8 +996,12 @@ public partial class MissionManager(PlayerInstance player) : BasePlayerManager<M
         foreach (var incoming in values)
         {
             var name = incoming.BGDFHBAANLB ?? "";
+            // Key and Index are two disjoint identity namespaces: named records (including those set by
+            // finish actions) must never be matched by an index-only client value with the same Index.
             var index = existing.FindIndex(record =>
-                (name.Length > 0 && record.Key == name) || (name.Length == 0 && record.Index == incoming.Index));
+                name.Length > 0
+                    ? string.Equals(record.Key, name, StringComparison.Ordinal)
+                    : string.IsNullOrEmpty(record.Key) && record.Index == incoming.Index);
             var record = new MissionCustomValueRecord
             {
                 Index = incoming.Index,
@@ -1000,6 +1011,48 @@ public partial class MissionManager(PlayerInstance player) : BasePlayerManager<M
             if (index >= 0) existing[index] = record;
             else existing.Add(record);
         }
+
+        MarkDirty();
+    }
+
+    /// <summary>
+    ///     Sets or increments a named custom value of the main mission that owns the finishing sub-mission.
+    ///     Uses the same per-key upsert and sync path as client-reported custom values.
+    /// </summary>
+    public async ValueTask SetMainMissionCustomValue(int mainMissionId, string key, uint value, bool add)
+    {
+        if (!Enabled || mainMissionId <= 0 || string.IsNullOrEmpty(key)) return;
+
+        var records = Data.MainMissionCustomValues.GetOrAdd(mainMissionId, _ => new List<MissionCustomValueRecord>());
+        var index = records.FindIndex(record => string.Equals(record.Key, key, StringComparison.Ordinal));
+        // Finish-action keys are authored, but keep the same per-main bound as client reports so a
+        // misconfigured mission cannot grow a player's save without limit.
+        if (index < 0 && records.Count >= MaxCustomValuesPerMain) return;
+
+        if (index >= 0)
+        {
+            var record = records[index];
+            // Widen before adding: uint + uint is unchecked and would wrap to 0, which can re-open
+            // custom-value gates that test for small values. Saturate instead of wrapping.
+            var summed = (ulong)record.CustomValue + value;
+            records[index] = new MissionCustomValueRecord
+            {
+                Index = record.Index,
+                Key = key,
+                CustomValue = add ? (summed > uint.MaxValue ? uint.MaxValue : (uint)summed) : value
+            };
+        }
+        else
+        {
+            records.Add(new MissionCustomValueRecord { Key = key, CustomValue = value });
+        }
+
+        MarkDirty();
+
+        var sync = new MissionSync();
+        MissionSyncBuilder.AttachCustomValues(sync, mainMissionId, records);
+        MissionSyncBuilder.Finalize(sync);
+        await Player.SendPacket(new PacketPlayerSyncScNotify(sync));
     }
 
     public async ValueTask AddMissionProgress(int missionId, int progress)
