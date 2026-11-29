@@ -793,6 +793,53 @@ async Task<(PlayerInstance Player, int Line, int Begin, int End)> Fixture(
         p.Data.EntryId == entryBefore);
 }
 
+// 39. Re-accepting a completed line must not resurrect it or teleport the player.
+{
+    var (p, line, begin, end) = await Fixture();
+    const int entrance = 998201;
+    const int plane = 998;
+    const int floor = 998201;
+    GameData.StoryLineData[line].InitEntranceID = entrance;
+    GameData.StoryLineData[line].InitGroupID = 1;
+    GameData.StoryLineData[line].InitAnchorID = 1;
+    RegisterSyntheticEntrance(entrance, plane, floor);
+
+    p.MissionManager!.Data.SetSubMissionStatus(begin, MissionPhaseEnum.Accept);
+    await p.StoryLineManager!.EvaluateTransitions();
+    p.MissionManager.Data.SetSubMissionStatus(end, MissionPhaseEnum.Finish);
+    await p.StoryLineManager.EvaluateTransitions();
+    Check("line completed and record removed",
+        p.StoryLineManager.StoryLineData.CurStoryLineId == 0 &&
+        !p.StoryLineManager.StoryLineData.RunningStoryLines.ContainsKey(line));
+
+    var mainId = GameData.MainMissionData.Keys.Single();
+    var entryBefore = p.Data.EntryId;
+    await p.MissionManager.ReAcceptMainMission(mainId, sendPacket: false);
+    Check("reaccept of a completed line does not resurrect or teleport",
+        p.StoryLineManager.StoryLineData.CurStoryLineId == 0 &&
+        !p.StoryLineManager.StoryLineData.RunningStoryLines.ContainsKey(line) &&
+        p.Data.EntryId == entryBefore);
+}
+
+// 40. A same-ID entrance reposition must refresh the saved record and mark it dirty.
+{
+    var (p, line, begin, _) = await Fixture();
+    p.MissionManager!.Data.SetSubMissionStatus(begin, MissionPhaseEnum.Accept);
+    await p.StoryLineManager!.EvaluateTransitions();
+
+    const int entrance = 998202;
+    const int plane = 998;
+    const int floor = 998202;
+    RegisterSyntheticEntrance(entrance, plane, floor);
+
+    DatabaseHelper.ClearDirty(p.Uid);
+    await p.StoryLineManager!.InitStoryLine(line, entrance, 1, 1);
+    var record = p.StoryLineManager.StoryLineData.RunningStoryLines[line];
+    Check("same-ID entrance updates the saved record",
+        record.SavedEntryId == entrance && record.SavedPlaneId == plane && record.SavedFloorId == floor);
+    Check("same-ID entrance marks dirty", IsDirty(p.Uid));
+}
+
 Console.WriteLine($"Story Line lifecycle checks: {checks}, failures: {failures.Count}");
 foreach (var failure in failures) Console.WriteLine("FAILED: " + failure);
 Environment.ExitCode = failures.Count == 0 ? 0 : 1;

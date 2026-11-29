@@ -86,6 +86,7 @@ public class StoryLineManager(PlayerInstance player) : BasePlayerManager(player)
             // re-enter a line the player explicitly left; explicit re-entry goes through
             // EnterStoryLine/InitStoryLine and is intentionally unaffected by this guard.
             if (StoryLineData.RunningStoryLines.ContainsKey(storyLine.StoryLineID)) continue;
+            if (StoryLineData.CompletedStoryLineIds.Contains(storyLine.StoryLineID)) continue;
             if (!IsConditionSatisfied(storyLine.BeginCondition)) continue;
             // A line whose end condition is already satisfied has been completed. Do not resurrect it
             // merely because its begin sub-mission is still (or again) in the required phase.
@@ -167,7 +168,20 @@ public class StoryLineManager(PlayerInstance player) : BasePlayerManager(player)
             // that supplies an entrance is a scene repositioning request: apply only that transition,
             // without re-running initialization, lineup setup, notifications or record creation.
             if (entryId > 0 && GameData.StoryLineData.ContainsKey(storyLineId))
+            {
                 await Player.EnterSceneByEntranceId(entryId, anchorGroupId, anchorId, true);
+                // The reposition is a real scene change for this line. Keep the saved baseline in sync,
+                // otherwise switching away and back (or relogging) restores the pre-reposition location.
+                if (StoryLineData.RunningStoryLines.TryGetValue(storyLineId, out var current))
+                {
+                    current.SavedEntryId = Player.Data.EntryId;
+                    current.SavedFloorId = Player.Data.FloorId;
+                    current.SavedPlaneId = Player.Data.PlaneId;
+                    current.SavedPos = Player.Data.Pos!;
+                    current.SavedRot = Player.Data.Rot!;
+                    DatabaseHelper.MarkDirty(Player.Uid);
+                }
+            }
             return;
         }
 
@@ -244,6 +258,10 @@ public class StoryLineManager(PlayerInstance player) : BasePlayerManager(player)
             return;
         }
 
+        // An explicit client switch is a deliberate re-entry: it overrides the completion marker left by
+        // a normal finish. Automatic evaluation must not do so, or a forced re-accept would resurrect the
+        // line and teleport the player back to its initial entrance.
+        StoryLineData.CompletedStoryLineIds.Remove(storyLineId);
         StoryLineData.RunningStoryLines.TryGetValue(storyLineId, out var lineInfo);
         if (lineInfo == null)
         {
@@ -369,7 +387,10 @@ public class StoryLineManager(PlayerInstance player) : BasePlayerManager(player)
 
         // delete old & reset
         if (IsConditionSatisfied(storyExcel.EndCondition))
+        {
+            StoryLineData.CompletedStoryLineIds.Add(StoryLineData.CurStoryLineId);
             StoryLineData.RunningStoryLines.Remove(StoryLineData.CurStoryLineId);
+        }
         else
             StoryLineData.RunningStoryLines[StoryLineData.CurStoryLineId] = new StoryLineInfo
             {

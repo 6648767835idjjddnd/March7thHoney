@@ -18,6 +18,11 @@ public class StoryLineData : BaseDatabaseDataHelper
     public Position OldRot { get; set; } = new();
 
     public Dictionary<int, StoryLineInfo> RunningStoryLines { get; set; } = []; // finished one will be deleted
+
+    // A finished line has no running record, but its begin sub-mission can be reset by a forced
+    // re-accept. Keep a completion marker so automatic evaluation cannot resurrect it and teleport the
+    // player to its initial entrance. An explicit EnterStoryLine clears the marker and re-enters it.
+    public HashSet<int> CompletedStoryLineIds { get; set; } = [];
 }
 
 [MemoryPackable]
