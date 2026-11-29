@@ -1,10 +1,19 @@
+using System.Net;
+using Google.Protobuf;
 using March7thHoney.Data;
+using March7thHoney.Data.Config;
 using March7thHoney.Data.Excel;
 using March7thHoney.Database;
 using March7thHoney.Enums.Avatar;
 using March7thHoney.Enums.Item;
+using March7thHoney.Enums.Mission;
 using March7thHoney.GameServer.Game.Inventory;
+using March7thHoney.GameServer.Game.Mission;
 using March7thHoney.GameServer.Game.Player;
+using March7thHoney.GameServer.Server;
+using March7thHoney.GameServer.Server.Packet.Recv.Mission;
+using March7thHoney.Kcp;
+using March7thHoney.Kcp.KcpSharp;
 using March7thHoney.GameServer.Game.Shop;
 using March7thHoney.Internationalization;
 using March7thHoney.Proto;
@@ -236,7 +245,60 @@ Check("a negative use count grants nothing", useRetcode == Retcode.RetItemNotEno
 Check("using an owned item consumes it and grants its reward", useRetcode == Retcode.RetSucc &&
                                                                 Owned(GiftPack) == 1 && Owned(RewardMaterial) == 5);
 
+// Mission completion through ConsumeMissionItem must validate the sub before debiting materials.
+{
+    var mission = new MissionManager(player);
+    mission.Data.EnableMissionOverride = true;
+    typeof(PlayerInstance).GetProperty(nameof(PlayerInstance.MissionManager))!.SetValue(player, mission);
+    const int mainId = 990001, subId = 990002;
+    var info = new MissionInfo { MainMissionID = mainId };
+    var sub = new SubMissionInfo
+    {
+        ID = subId,
+        MainMissionID = mainId,
+        ParamItemList = [new MaterialItem { ItemID = Material, ItemNum = 1 }]
+    };
+    info.SubMissionList.Add(sub);
+    var main = new MainMissionExcel { MainMissionID = mainId };
+    typeof(MainMissionExcel).GetProperty(nameof(MainMissionExcel.MissionInfo))!.SetValue(main, info);
+    main.SubMissionIds = [subId];
+    GameData.MainMissionData[mainId] = main;
+    GameData.SubMissionInfoData[subId] = new SubMissionData(subId)
+    {
+        MainMissionId = mainId,
+        SubMissionInfo = sub,
+        MainMissionInfo = info
+    };
+
+    await inventory.AddItem(Material, 2, notify: false);
+    var transport = new CaptureTransport();
+    var conversation = new KcpConversation(new IPEndPoint(IPAddress.Loopback, 1), transport,
+        new KcpConversationOptions());
+    var connection = new ProbeConnection(conversation) { Player = player };
+    var handler = new HandlerFinishCosumeItemMissionCsReq();
+    var request = new FinishCosumeItemMissionCsReq { SubMissionId = subId };
+    await handler.OnHandle(connection, [], request.ToByteArray());
+    Check("a consume request for a sub that is not running does not debit items", Owned(Material) == 2);
+    Check("the sub is not completed by an invalid consume request",
+        player.MissionManager!.GetSubMissionStatus(subId) != MissionPhaseEnum.Finish);
+    conversation.Dispose();
+}
+
 Console.WriteLine($"Inventory regression checks: {checks}, failures: {failures.Count}");
 foreach (var failure in failures) Console.WriteLine($"  FAIL {failure}");
 try { Directory.Delete(scratch, true); } catch (IOException) { }
 return failures.Count == 0 ? 0 : 1;
+
+sealed class CaptureTransport : IKcpTransport
+{
+    public ValueTask SendPacketAsync(Memory<byte> packet, IPEndPoint remoteEndpoint,
+        CancellationToken cancellationToken) => ValueTask.CompletedTask;
+}
+
+sealed class ProbeConnection(KcpConversation conversation) : Connection(conversation,
+    new IPEndPoint(IPAddress.Loopback, 1))
+{
+    public override void Start()
+    {
+    }
+}
