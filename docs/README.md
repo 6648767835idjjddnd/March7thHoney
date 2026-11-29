@@ -46,4 +46,5 @@ The project overview is the [README](../README.md), also available in
 - [GridFight regression](testing/grid-fight-regression.md)
 - [Daily training regression](testing/daily-active-regression.md)
 - [Inventory cost regression](testing/inventory-regression.md)
+- [Story Line regression](testing/story-line-regression.md)
 - [Raw resource regression](testing/resource-regression.md)

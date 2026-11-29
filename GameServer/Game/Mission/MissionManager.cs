@@ -419,10 +419,13 @@ public partial class MissionManager(PlayerInstance player) : BasePlayerManager<M
         Player.TaskManager?.MissionTaskTrigger.TriggerMissionTask(missionId);
 
         RefreshSubMissionSync(sync);
+        // SubMissionTaken conditions become satisfied on acceptance. Nested acceptances collapse into
+        // the outermost evaluation through the Story Line manager's re-entrancy guard.
+        if (Player.StoryLineManager != null) await Player.StoryLineManager.EvaluateTransitions();
         return sync;
     }
 
-    public async ValueTask FinishMainMission(int missionId)
+    public async ValueTask FinishMainMission(int missionId, bool evaluateTransitions = true)
     {
         if (Player.B51RacingManager?.IsCompletedMainMission(missionId) == true) return;
         if (!Enabled) return;
@@ -471,6 +474,10 @@ public partial class MissionManager(PlayerInstance player) : BasePlayerManager<M
             await HandleFinishType(MissionFinishTypeEnum.FinishDailyMissionCnt);
         }
 
+        // Callers inside a mission completion pass false so the outermost FinishSubMission performs a
+        // single evaluation for the whole chain; direct callers must evaluate force-finished subs here.
+        if (evaluateTransitions && Player.StoryLineManager != null)
+            await Player.StoryLineManager.EvaluateTransitions();
         await Player.RaidManager!.CheckIfLeaveRaid();
     }
 
@@ -537,15 +544,13 @@ public partial class MissionManager(PlayerInstance player) : BasePlayerManager<M
             if (handler != null) await handler.HandleMissionFinishType(Player, nextMission, null);
         }
 
-        if (shouldFinish) await FinishMainMission(mainMissionId);
+        if (shouldFinish) await FinishMainMission(mainMissionId, evaluateTransitions: false);
 
         await HandleSubMissionNarrativeHooks(missionId);
 
         // handle reward
         await HandleSubMissionReward(missionId);
-        //Player.StoryLineManager!.CheckIfEnterStoryLine();
-        //Player.StoryLineManager!.CheckIfFinishStoryLine();
-
+        if (Player.StoryLineManager != null) await Player.StoryLineManager.EvaluateTransitions();
     }
 
     // Accept the sub-missions unlocked by finishing one, honoring AnySequence (OR) / MultiSequence (AND) gates.

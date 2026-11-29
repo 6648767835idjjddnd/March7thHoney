@@ -14,6 +14,7 @@ using March7thHoney.GameServer.Game.Avatar;
 using March7thHoney.GameServer.Game.Player;
 using March7thHoney.GameServer.Server.Packet.Send.Lineup;
 using March7thHoney.GameServer.Server.Packet.Send.Scene;
+using March7thHoney.GameServer.Server.Packet.Send.StoryLine;
 using March7thHoney.Proto;
 using March7thHoney.Util;
 using LineupInfo = March7thHoney.Database.Lineup.LineupInfo;
@@ -578,6 +579,9 @@ public class LineupManager : BasePlayerManager<LineupData>
 
         if (!sendPacket) return;
 
+        // Publish the Story Line mirror for every real trial join. The virtual-lineup notify below is
+        // tied to virtual-lineup state; the story notify must follow the avatar change itself.
+        await Player.SendPacket(new PacketStoryLineTrialAvatarChangeScNotify([trial.SpecialAvatarId], [], true));
         await Player.SendPacket(new PacketVirtualLineupTrialAvatarChangeScNotify(lineup.PlaneId,
             [trial.SpecialAvatarId], [], true));
         Player.SceneInstance?.SyncLineup();
@@ -684,6 +688,7 @@ public class LineupManager : BasePlayerManager<LineupData>
         MarkDirty();
         if (!sendPacket) return;
 
+        await Player.SendPacket(new PacketStoryLineTrialAvatarChangeScNotify([], [specialAvatarId], false));
         if (wasVirtual)
             await Player.SendPacket(new PacketVirtualLineupTrialAvatarChangeScNotify(planeId, [],
                 [specialAvatarId], false));
