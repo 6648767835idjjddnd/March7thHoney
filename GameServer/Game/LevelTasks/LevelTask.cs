@@ -607,8 +607,17 @@ public class LevelTask(PlayerInstance player)
             var method = GetType().GetMethod(methodName);
             if (method != null)
             {
-                var resp = method.Invoke(this, [propStateExecute.TargetType, subMission, group]);
-                if (resp is EntityProp result) await result.SetState(propStateExecute.State);
+                // Target evaluators return ValueTask<object?> and are invoked through reflection, so Invoke
+                // returns a boxed ValueTask rather than the resolved entity. Await it before matching the
+                // result, otherwise SetState never runs for any PropStateExecute graph.
+                var invoked = method.Invoke(this, [propStateExecute.TargetType, subMission, group]);
+                var resolved = invoked switch
+                {
+                    ValueTask<object?> valueTask => await valueTask,
+                    Task<object?> task => await task,
+                    _ => invoked
+                };
+                if (resolved is EntityProp result) await result.SetState(propStateExecute.State);
             }
         }
 
