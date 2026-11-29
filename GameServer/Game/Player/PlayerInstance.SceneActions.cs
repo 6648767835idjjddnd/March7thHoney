@@ -3,6 +3,7 @@ using March7thHoney.Data;
 using March7thHoney.Database.Scene;
 using March7thHoney.Enums.Mission;
 using March7thHoney.Enums.Scene;
+using March7thHoney.GameServer.Game.Player.Components;
 using March7thHoney.GameServer.Game.Scene;
 using March7thHoney.GameServer.Game.Scene.Entity;
 using March7thHoney.GameServer.Server.Packet.Send.Lineup;
@@ -350,6 +351,11 @@ public partial class PlayerInstance
                         avatar => (avatar.AvatarInfo.BaseAvatarId, avatar.AvatarType), avatar => avatar.EntityId);
                     previousLastEntityId = previousScene.LastEntityId;
                 }
+                // A rebuilt scene invalidates the old FakePlayer handover. Clear before entity groups are
+                // loaded: group level graphs can start a new handover during LoadEntitiesAsync, and a clear
+                // after the load would erase that fresh state. A map teleport on the same scene does not
+                // rebuild it and must leave the handover intact.
+                GetComponentOrDefault<RemoteControlComponent>()?.ClearRemoteControl();
                 if (previousScene != null) await previousScene.OnDestroy();
                 SceneInstance instance = new(this, plane, floorId, entryId) { LastEntityId = previousLastEntityId };
                 SceneInstance = instance;

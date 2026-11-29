@@ -230,6 +230,9 @@ public class LevelTask(PlayerInstance player)
 
         state.RemoteControlledNpcId = remote.SpecialNPCID;
         state.RemoteControlSubMissionId = subMission?.SubMissionInfo?.ID ?? 0;
+        // Scene/group graphs pass a zero sub-mission; their main id is also zero and they are released by
+        // scene teardown rather than by mission completion.
+        state.RemoteControlMainMissionId = subMission?.MainMissionId ?? 0;
         return null;
     }
 
