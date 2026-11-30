@@ -4502,6 +4502,23 @@ using (var diceClientPeer = new KcpConversation(endpoint, diceInbound, options))
 }
 
 await CustomConfigFilesRegression.Run(repository, Check);
+
+// Repairing an invalid tracked id must persist the cleared value even when no other manager dirties
+// the uid in the same cycle.
+{
+    var dirtyUids = (HashSet<int>)typeof(DatabaseHelper)
+        .GetField("DirtyUids", BindingFlags.Static | BindingFlags.NonPublic)!.GetValue(null)!;
+    var repairPlayer = new PlayerInstance(60090);
+    await repairPlayer.InitializeAsync();
+    repairPlayer.MissionManager!.Data.EnableMissionOverride = true;
+    repairPlayer.MissionManager.Data.TrackingMainMissionId = 899999;
+    dirtyUids.Clear();
+    var report = await repairPlayer.MissionManager.RepairStalledMainMissions(sendPacket: false);
+    Check("repairing an invalid tracker marks the player dirty when no mission changed",
+        repairPlayer.MissionManager.Data.TrackingMainMissionId == 0 &&
+        report.Changed && dirtyUids.Contains(repairPlayer.Uid));
+}
+
 Console.WriteLine($"Login/scene regression: {checks} checks, {failures.Count} failures. Temporary artifacts: {scratch}");
 Environment.ExitCode = failures.Count == 0 ? 0 : 1;
 

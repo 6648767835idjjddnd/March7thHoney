@@ -286,8 +286,11 @@ public partial class MissionManager(PlayerInstance player) : BasePlayerManager<M
             var resolved = ResolveTrackingMainMissionId(0);
             if (resolved != tracked)
             {
+                // Writing a zero is also a change. Without marking it, the cleared tracker would never
+                // reach the database when no other manager dirties the uid in this repair cycle.
                 Data.TrackingMainMissionId = resolved;
-                report.RetrackedTo = resolved;
+                if (resolved > 0) report.RetrackedTo = resolved;
+                else report.TrackingCleared = true;
             }
         }
 
@@ -1558,8 +1561,11 @@ public class MissionRepairReport
     /// <summary>Accepted mains that are still empty: their graph is missing or their gate is unreachable.</summary>
     public List<int> Stalled { get; } = [];
 
-    /// <summary>New tracked main mission, or 0 when tracking was left alone.</summary>
+    /// <summary>New tracked main mission, or 0 when tracking was cleared or left alone.</summary>
     public int RetrackedTo { get; set; }
 
-    public bool Changed => Resumed.Count > 0 || Closed.Count > 0 || RetrackedTo > 0;
+    /// <summary>Set when the tracked id was changed to zero, which also requires persistence.</summary>
+    public bool TrackingCleared { get; set; }
+
+    public bool Changed => Resumed.Count > 0 || Closed.Count > 0 || RetrackedTo > 0 || TrackingCleared;
 }
