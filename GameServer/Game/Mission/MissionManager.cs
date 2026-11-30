@@ -182,7 +182,13 @@ public partial class MissionManager(PlayerInstance player) : BasePlayerManager<M
                 });
 
         foreach (var subMission in
-                 mission.SubMissionIds.Where(id => !IsCompletedActivitySubMission(id))) Data.SetSubMissionStatus(subMission, MissionPhaseEnum.None); // reset
+                 mission.SubMissionIds.Where(id => !IsCompletedActivitySubMission(id)))
+        {
+            Data.SetSubMissionStatus(subMission, MissionPhaseEnum.None); // reset
+            // Re-accept restarts this run. RemoveMainMission and the Rogue tutorial replay both clear the
+            // counter as well; leaving it here would report an already-complete objective on the next sync.
+            Data.SubMissionProgressDict.TryRemove(subMission, out _);
+        }
 
         Data.SetMainMissionStatus(missionId, MissionPhaseEnum.None); // reset
         MissionSyncBuilder.NoteRemovedMain(sync, missionId);

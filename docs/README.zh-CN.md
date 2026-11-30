@@ -45,3 +45,4 @@
 - [每日实训回归](testing/daily-active-regression.zh-CN.md)
 - [背包消耗回归](testing/inventory-regression.zh-CN.md)
 - [原始资源加载回归](testing/resource-regression.zh-CN.md)
+- [任务重接受回归](testing/reaccept-regression.zh-CN.md)
