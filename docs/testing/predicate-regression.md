@@ -10,13 +10,13 @@ Run it from the repository root:
 dotnet run --project scripts/PredicateRegression/PredicateRegression.csproj -c Release
 ```
 
-Expect `Predicate regression checks: 4, failures: 0`. The suite is part of `scripts/verify-security.py`, so CI runs it with the other resource-free regressions.
+Expect `Predicate regression checks: 6, failures: 0`. The suite is part of `scripts/verify-security.py`, so CI runs it with the other resource-free regressions.
 
 ## Covered behaviour
 
 - `ByAnd` and `ByIsContainAdventureModifier` preserve the declared `Inverse` flag.
 - `AdvByContainBehaviorFlag` continues to preserve it.
-- An absent `Inverse` remains `false`.
+- An absent `Inverse` remains `false`.\n- `LevelTask.PredicateTaskList` honours `Inverse` when selecting between success and failed branches, matching `AbilityLevelTask`.
 
 ## Not covered
 

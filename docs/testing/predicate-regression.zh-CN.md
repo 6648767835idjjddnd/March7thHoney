@@ -10,13 +10,13 @@
 dotnet run --project scripts/PredicateRegression/PredicateRegression.csproj -c Release
 ```
 
-预期输出为 `Predicate regression checks: 4, failures: 0`。该测试已加入 `scripts/verify-security.py`，因此 CI 会与其他无需资源的回归测试一并执行。
+预期输出为 `Predicate regression checks: 6, failures: 0`。该测试已加入 `scripts/verify-security.py`，因此 CI 会与其他无需资源的回归测试一并执行。
 
 ## 覆盖范围
 
 - `ByAnd` 与 `ByIsContainAdventureModifier` 保留声明的 `Inverse` 标志。
 - `AdvByContainBehaviorFlag` 继续保留该标志。
-- 缺少 `Inverse` 时保持为 `false`。
+- 缺少 `Inverse` 时保持为 `false`。\n- `LevelTask.PredicateTaskList` 在选择成功/失败分支时遵循 `Inverse`，与 `AbilityLevelTask` 一致。
 
 ## 未覆盖
 

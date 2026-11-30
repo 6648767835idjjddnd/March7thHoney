@@ -224,7 +224,11 @@ public class LevelTask(PlayerInstance player)
             if (method == null) return null;
 
             var resp = await method(predicateTaskList.Predicate, subMission, group);
-            if (resp is true)
+            // AbilityLevelTask applies Inverse at the same dispatch point. Mission graphs that declare it
+            // (10 handled predicates in the 4.7 resource dump) must select the same branch as ability graphs.
+            var matches = resp is true && !predicateTaskList.Predicate.Inverse ||
+                          resp is false && predicateTaskList.Predicate.Inverse;
+            if (matches)
                 foreach (var task in predicateTaskList.SuccessTaskList)
                     TriggerTask(task, subMission, group);
             else
