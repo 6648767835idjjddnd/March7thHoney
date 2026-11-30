@@ -1,6 +1,7 @@
 using March7thHoney.Data;
 using March7thHoney.Enums.Mission;
 using March7thHoney.Enums.Quest;
+using March7thHoney.Util;
 
 namespace March7thHoney.GameServer.Game.Player;
 
@@ -8,6 +9,21 @@ namespace March7thHoney.GameServer.Game.Player;
 public class FuncUnlockChecker(PlayerInstance player)
 {
     public PlayerInstance Player { get; } = player;
+    private static readonly Logger UnlockLogger = new("FuncUnlock");
+
+    // Types without a server-side manager (Elf Restaurant, event windows, offering levels, ...) are client
+    // presentation gates in the 4.7 data. The server does not load the tables that consume them, so treating
+    // an unknown type as satisfied preserves access to content whose state this server does not own.
+    private static bool IsPresentationOnly(ConditionTypeEnum type) => type is
+        ConditionTypeEnum.ElfProgressDay or
+        ConditionTypeEnum.ActivityInSchedule or
+        ConditionTypeEnum.ActivityInTimeLimit or
+        ConditionTypeEnum.OfferingLevel or
+        ConditionTypeEnum.QuestClose or
+        ConditionTypeEnum.SubMissionTaken or
+        ConditionTypeEnum.FinishQuest or
+        ConditionTypeEnum.FinishSimulatedRogueAreaProgress or
+        ConditionTypeEnum.CanUseFoodInRogue;
 
     public bool GetUnlockStatus(int unlockId)
     {
@@ -53,6 +69,10 @@ public class FuncUnlockChecker(PlayerInstance player)
                     }
 
                     if (!hasPath) return false;
+                    break;
+                default:
+                    if (!IsPresentationOnly(condition.Type))
+                        UnlockLogger.Warn($"unsupported condition {condition.Type} on unlock {unlockId}");
                     break;
             }
 
