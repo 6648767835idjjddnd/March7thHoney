@@ -677,8 +677,8 @@ public class LevelTask(PlayerInstance player)
         var current = Player.Data.CurrentGender == Gender.Man
             ? GenderTypeEnum.GENDER_MAN
             : GenderTypeEnum.GENDER_WOMAN;
-        var matches = byGender.Gender == current;
-        return byGender.Inverse ? !matches : matches;
+        // PredicateTaskList applies Inverse; applying it here as well would cancel it out.
+        return byGender.Gender == current;
     }
 
     public async ValueTask<object?> ByCompareSubMissionState(TaskConfigInfo act, SubMissionData subMission,

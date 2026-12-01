@@ -90,6 +90,31 @@ Check("a missing Inverse stays false",
     Check("a satisfied predicate with Inverse takes FailedTaskList",
         probe.Branches.Count == 1 && probe.Branches[0] == "Failed");
 }
+
+// The summon graph's ByIsContainAdventureModifier is not evaluated on the server. Before Inverse was
+// preserved at load it always took SuccessTaskList, which is where "if NOT has modifier, AddMazeBuff"
+// graphs deliver their buff; a preserved Inverse must not move it to FailedTaskList.
+{
+    var probe = new ProbeSummonUnitLevelTask();
+    static PredicateTaskList Summon(bool inverse) => new()
+    {
+        Type = "RPG.GameCore.PredicateTaskList",
+        Predicate = PredicateConfigInfo.LoadFromJsonObject(JObject.Parse(
+            $$"""{"Type":"RPG.GameCore.ByIsContainAdventureModifier","Inverse":{{(inverse ? "true" : "false")}},"ModifierName":"x"}""")),
+        SuccessTaskList = [new UnknownTaskConfigInfo { Type = "RPG.GameCore.MarkSuccess" }],
+        FailedTaskList = [new UnknownTaskConfigInfo { Type = "RPG.GameCore.MarkFailed" }]
+    };
+
+    await probe.PredicateTaskList(Summon(false), [], null);
+    Check("the unevaluated summon modifier predicate takes SuccessTaskList",
+        probe.Branches.Count == 1 && probe.Branches[0] == "Success");
+
+    probe.Branches.Clear();
+    await probe.PredicateTaskList(Summon(true), [], null);
+    Check("the unevaluated summon modifier predicate with Inverse still takes SuccessTaskList",
+        probe.Branches.Count == 1 && probe.Branches[0] == "Success");
+}
+
 Console.WriteLine($"Predicate regression checks: {checks}, failures: {failures.Count}");
 return failures.Count == 0 ? 0 : 1;
 
@@ -106,6 +131,27 @@ sealed class ProbeLevelTask(PlayerInstance player) : LevelTask(player)
 
     public ValueTask<object?> MarkFailed(TaskConfigInfo act, SubMissionData subMission,
         March7thHoney.Data.Config.Scene.GroupInfo? group = null)
+    {
+        Branches.Add("Failed");
+        return ValueTask.FromResult<object?>(null);
+    }
+}
+
+sealed class ProbeSummonUnitLevelTask : March7thHoney.GameServer.Game.LevelTasks.AvatarTask.SummonUnitLevelTask
+{
+    public List<string> Branches { get; } = [];
+
+    public ValueTask<object?> MarkSuccess(TaskConfigInfo act,
+        List<March7thHoney.GameServer.Game.Scene.Entity.BaseGameEntity> targetEntities,
+        March7thHoney.GameServer.Game.Scene.Entity.EntitySummonUnit? summonUnit)
+    {
+        Branches.Add("Success");
+        return ValueTask.FromResult<object?>(null);
+    }
+
+    public ValueTask<object?> MarkFailed(TaskConfigInfo act,
+        List<March7thHoney.GameServer.Game.Scene.Entity.BaseGameEntity> targetEntities,
+        March7thHoney.GameServer.Game.Scene.Entity.EntitySummonUnit? summonUnit)
     {
         Branches.Add("Failed");
         return ValueTask.FromResult<object?>(null);

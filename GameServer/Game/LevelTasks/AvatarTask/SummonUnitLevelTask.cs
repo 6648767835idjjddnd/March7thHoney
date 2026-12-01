@@ -20,7 +20,9 @@ public class SummonUnitLevelTask
     {
         await ValueTask.CompletedTask;
 
-        return true;
+        // The server does not track adventure modifiers on summon units. Answering !Inverse keeps the
+        // dispatcher on SuccessTaskList, where "if NOT has modifier, AddMazeBuff" graphs deliver their buff.
+        return act is not PredicateConfigInfo { Inverse: true };
     }
 
     #endregion
