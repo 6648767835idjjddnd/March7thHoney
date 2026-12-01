@@ -191,6 +191,9 @@ public partial class MissionManager(PlayerInstance player) : BasePlayerManager<M
         }
 
         Data.SetMainMissionStatus(missionId, MissionPhaseEnum.None); // reset
+        // The custom values belong to the run that just ended. Keeping them would make an AddCustomValue
+        // finish action of the new run count on top of the old total.
+        if (Data.MainMissionCustomValues.TryRemove(missionId, out _)) MarkDirty();
         MissionSyncBuilder.NoteRemovedMain(sync, missionId);
         MissionSyncBuilder.Finalize(sync);
         await Player.SendPacket(new PacketPlayerSyncScNotify(sync));
@@ -922,6 +925,27 @@ public partial class MissionManager(PlayerInstance player) : BasePlayerManager<M
     {
         var mainMissionId = mainMission.MainMissionID;
         var sync = new MissionSync();
+        await AcceptCustomValueGatedSubs(mainMission, values, indexed, sync);
+
+        if (values.Count > 0)
+        {
+            UpsertCustomValues(mainMissionId, values);
+            MissionSyncBuilder.AttachCustomValues(sync, mainMissionId, Data.MainMissionCustomValues[mainMissionId]);
+        }
+
+        RefreshSubMissionSync(sync);
+        if (sync.MissionList.Count > 0 || sync.NLPKLNDCMOC.Count > 0)
+            await Player.SendPacket(new PacketPlayerSyncScNotify(sync));
+    }
+
+    /// <summary>
+    ///     Accepts the main's CustomValue-gated subs that <paramref name="values" /> satisfy and merges
+    ///     their accept records into <paramref name="sync" />. Shared by client reports and by the
+    ///     SetCustomValue/AddCustomValue finish actions, which open the same gates.
+    /// </summary>
+    private async ValueTask AcceptCustomValueGatedSubs(MainMissionExcel mainMission,
+        List<MissionCustomValue> values, bool indexed, MissionSync sync)
+    {
         foreach (var mission in mainMission.MissionInfo?.SubMissionList ?? [])
             if (mission.TakeType == SubMissionTakeTypeEnum.CustomValue &&
                 GetSubMissionStatus(mission.ID) == MissionPhaseEnum.None)
@@ -975,16 +999,6 @@ public partial class MissionManager(PlayerInstance player) : BasePlayerManager<M
                 if (!accept) continue;
                 MissionSyncBuilder.Merge(sync, await AcceptSubMission(mission.ID, false));
             }
-
-        if (values.Count > 0)
-        {
-            UpsertCustomValues(mainMissionId, values);
-            MissionSyncBuilder.AttachCustomValues(sync, mainMissionId, Data.MainMissionCustomValues[mainMissionId]);
-        }
-
-        RefreshSubMissionSync(sync);
-        if (sync.MissionList.Count > 0 || sync.NLPKLNDCMOC.Count > 0)
-            await Player.SendPacket(new PacketPlayerSyncScNotify(sync));
     }
 
     /// <summary>
@@ -1016,11 +1030,21 @@ public partial class MissionManager(PlayerInstance player) : BasePlayerManager<M
             Data.MainMissionCustomValues[mainMissionId] = existing;
         }
 
+        GameData.MainMissionData.TryGetValue(mainMissionId, out var mainExcel);
+        var declaredSlots = mainExcel?.MissionInfo?.MissionCustomValueList;
+
         foreach (var incoming in values)
         {
             var name = incoming.BGDFHBAANLB ?? "";
-            // Key and Index are two disjoint identity namespaces: named records (including those set by
-            // finish actions) must never be matched by an index-only client value with the same Index.
+            // A slot the main declares has both an index and a name, and the client addresses it either
+            // way (FinishTalkMission by index, UpdateMainMissionCustomValue by name). An index-only report
+            // of a declared slot is stored under the declared name so the slot keeps a single record.
+            if (name.Length == 0)
+                name = declaredSlots?.Find(x => x.Index == (int)incoming.Index && !string.IsNullOrEmpty(x.Name))
+                    ?.Name ?? "";
+            // Outside declared slots Key and Index are two disjoint identity namespaces: undeclared named
+            // records (including those set by finish actions) all carry Index 0 and must never be matched
+            // by an index-only client value with the same Index.
             var index = existing.FindIndex(record =>
                 name.Length > 0
                     ? string.Equals(record.Key, name, StringComparison.Ordinal)
@@ -1040,7 +1064,8 @@ public partial class MissionManager(PlayerInstance player) : BasePlayerManager<M
 
     /// <summary>
     ///     Sets or increments a named custom value of the main mission that owns the finishing sub-mission.
-    ///     Uses the same per-key upsert and sync path as client-reported custom values.
+    ///     Uses the same per-key upsert and sync path as client-reported custom values, and opens the
+    ///     CustomValue-gated subs of a running main the same way a client report of that value does.
     /// </summary>
     public async ValueTask SetMainMissionCustomValue(int mainMissionId, string key, uint value, bool add)
     {
@@ -1062,29 +1087,46 @@ public partial class MissionManager(PlayerInstance player) : BasePlayerManager<M
         var limit = Math.Max(MaxCustomValuesPerMain, declaredSlots?.Count ?? 0);
         if (index < 0 && records.Count >= limit) return;
 
+        MissionCustomValueRecord written;
         if (index >= 0)
         {
             var record = records[index];
             // Widen before adding: uint + uint is unchecked and would wrap to 0, which can re-open
             // custom-value gates that test for small values. Saturate instead of wrapping.
             var summed = (ulong)record.CustomValue + value;
-            records[index] = new MissionCustomValueRecord
+            written = new MissionCustomValueRecord
             {
                 Index = slot != null ? declaredIndex : record.Index,
                 Key = key,
                 CustomValue = add ? (summed > uint.MaxValue ? uint.MaxValue : (uint)summed) : value
             };
+            records[index] = written;
         }
         else
         {
-            records.Add(new MissionCustomValueRecord { Index = declaredIndex, Key = key, CustomValue = value });
+            written = new MissionCustomValueRecord { Index = declaredIndex, Key = key, CustomValue = value };
+            records.Add(written);
         }
 
         MarkDirty();
 
         var sync = new MissionSync();
+        // A sub whose take condition waits for this value has no other trigger: the client does not report
+        // a value the server authored. Gates see the stored result, so an add is tested after the sum. The
+        // record is already written above, outside the client-report cap, and only gates are evaluated here.
+        if (mainExcel != null && GetMainMissionStatus(mainMissionId) == MissionPhaseEnum.Accept)
+        {
+            var reported = new MissionCustomValue
+            {
+                Index = written.Index,
+                CustomValue = written.CustomValue,
+                BGDFHBAANLB = key
+            };
+            await AcceptCustomValueGatedSubs(mainExcel, [reported], slot != null, sync);
+        }
+
         MissionSyncBuilder.AttachCustomValues(sync, mainMissionId, records);
-        MissionSyncBuilder.Finalize(sync);
+        RefreshSubMissionSync(sync);
         await Player.SendPacket(new PacketPlayerSyncScNotify(sync));
     }
 

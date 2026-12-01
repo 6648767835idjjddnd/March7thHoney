@@ -206,14 +206,27 @@ Check("finish-action add increments the client-written record in place",
     mission.GetMainMissionCustomValues(DeclaredMainId).Single(x => x.Key == "LoadGroup_1") is
         { Index: 1, CustomValue: 12 });
 
+// A declared slot has one identity whether the client addresses it by index or by name.
+await mission.HandleCustomValue([new MissionCustomValue { Index = 1, CustomValue = 33 }], 123458);
+Check("an index-only report of a declared slot updates its named record",
+    mission.GetMainMissionCustomValues(DeclaredMainId).Count(x => x.Index == 1) == 1 &&
+    mission.GetMainMissionCustomValues(DeclaredMainId).Single(x => x.Index == 1) is
+        { Key: "LoadGroup_1", CustomValue: 33 });
 await mission.HandleCustomValue([
-    new MissionCustomValue { BGDFHBAANLB = "LoadGroup_1", Index = 1, CustomValue = 22 },
-    new MissionCustomValue { Index = 1, CustomValue = 33 }
+    new MissionCustomValue { BGDFHBAANLB = "LoadGroup_1", Index = 1, CustomValue = 22 }
 ], 123458);
+Check("a named report after an index-only one keeps a single record for the slot",
+    mission.GetMainMissionCustomValues(DeclaredMainId).Count(x => x.Index == 1) == 1 &&
+    mission.GetMainMissionCustomValues(DeclaredMainId).Single(x => x.Index == 1) is
+        { Key: "LoadGroup_1", CustomValue: 22 });
+
+// Undeclared named records all carry index 0; an index-only report of index 0 is a different value.
+await mission.SetMainMissionCustomValue(DeclaredMainId, "Undeclared", 4, false);
+await mission.HandleCustomValue([new MissionCustomValue { Index = 0, CustomValue = 44 }], 123458);
 var separated = mission.GetMainMissionCustomValues(DeclaredMainId);
-Check("an index-only report does not overwrite a named record with the same index",
-    separated.Count(x => x.Key == "LoadGroup_1" && x.CustomValue == 22) == 1 &&
-    separated.Count(x => x.Key == "" && x.Index == 1 && x.CustomValue == 33) == 1);
+Check("an index-only report does not overwrite an undeclared named record with the same index",
+    separated.Count(x => x.Key == "Undeclared" && x.CustomValue == 4) == 1 &&
+    separated.Count(x => x.Key == "" && x.Index == 0 && x.CustomValue == 44) == 1);
 
 await mission.HandleCustomValue([
     new MissionCustomValue { BGDFHBAANLB = "Dup", CustomValue = 1 },
@@ -272,6 +285,158 @@ await mission.SetMainMissionCustomValue(CapMainId, "Cap_17", 1, false);
 Check("authored keys are not dropped by the client-report cap when slots declare more",
     mission.GetMainMissionCustomValues(CapMainId).Count == 17 &&
     mission.GetMainMissionCustomValues(CapMainId).Any(x => x.Key == "Cap_17" && x.Index == 17));
+
+// A sub gated on a custom value that only a finish action writes has no client report to open it.
+const int GateMainId = 3000003;
+var gateMain = new MainMissionExcel { MainMissionID = GateMainId };
+gateMain.SetMissionInfo(new ConfigMissionInfo
+{
+    MainMissionID = GateMainId,
+    MissionCustomValueList = Enumerable.Range(1, 20)
+        .Select(i => new CustomValueInfo { Index = i, Name = $"Gate_{i}" }).ToList(),
+    SubMissionList =
+    [
+        new SubMissionInfo
+        {
+            ID = 123460,
+            FinishActionList =
+            [
+                new FinishActionInfo
+                {
+                    FinishActionType = FinishActionTypeEnum.SetCustomValue,
+                    FinishActionParaString = ["Checkpoint", "1"]
+                },
+                new FinishActionInfo
+                {
+                    FinishActionType = FinishActionTypeEnum.AddCustomValue,
+                    FinishActionParaString = ["Checkpoint", "1"]
+                }
+            ]
+        },
+        new SubMissionInfo
+        {
+            ID = 123461,
+            TakeType = SubMissionTakeTypeEnum.CustomValue,
+            TakeParamStrList = ["Checkpoint", "2", "0"]
+        },
+        new SubMissionInfo
+        {
+            ID = 123462,
+            TakeType = SubMissionTakeTypeEnum.CustomValue,
+            TakeParamStrList = ["Checkpoint", "9", "0"]
+        },
+        new SubMissionInfo
+        {
+            ID = 123463,
+            TakeType = SubMissionTakeTypeEnum.CustomValue,
+            TakeParamStrList = ["Gate_18", "1", "0"]
+        }
+    ]
+});
+GameData.MainMissionData[GateMainId] = gateMain;
+
+await mission.SetMainMissionCustomValue(GateMainId, "Checkpoint", 2, false);
+Check("a finish-action value does not open gates of a main that is not running",
+    mission.GetSubMissionStatus(123461) == MissionPhaseEnum.None);
+
+mission.Data.SetMainMissionStatus(GateMainId, MissionPhaseEnum.Accept);
+await mission.SetMainMissionCustomValue(GateMainId, "Checkpoint", 1, false);
+Check("a finish-action value that misses the gate accepts nothing",
+    mission.GetSubMissionStatus(123461) == MissionPhaseEnum.None);
+await mission.HandleFinishAction(gateMain.MissionInfo!, 123460);
+Check("a finish-action value accepts the sub gated on it",
+    mission.GetMainMissionCustomValues(GateMainId).Single(x => x.Key == "Checkpoint").CustomValue == 2 &&
+    mission.GetSubMissionStatus(123461) == MissionPhaseEnum.Accept &&
+    mission.GetSubMissionStatus(123462) == MissionPhaseEnum.None);
+
+for (var i = 1; i <= 18; i++) await mission.SetMainMissionCustomValue(GateMainId, $"Gate_{i}", 1, false);
+Check("gate evaluation keeps authored keys beyond the client-report cap",
+    mission.GetMainMissionCustomValues(GateMainId).Count == 19 &&
+    mission.GetSubMissionStatus(123463) == MissionPhaseEnum.Accept);
+
+// [mainId, key, value] names the target main; [key, value] uses the owner of the finishing sub.
+var explicitMain = new ConfigMissionInfo
+{
+    SubMissionList =
+    [
+        new SubMissionInfo
+        {
+            ID = 123464,
+            FinishActionList =
+            [
+                new FinishActionInfo
+                {
+                    FinishActionType = FinishActionTypeEnum.SetCustomValue,
+                    FinishActionParaString = [GateMainId.ToString(), "Explicit", "6"]
+                },
+                new FinishActionInfo
+                {
+                    FinishActionType = FinishActionTypeEnum.SetCustomValue,
+                    FinishActionParaString = ["Implicit", "7"]
+                },
+                new FinishActionInfo
+                {
+                    FinishActionType = FinishActionTypeEnum.SetCustomValue,
+                    FinishActionParaString = [GateMainId.ToString(), "BadValue", "x"]
+                }
+            ]
+        }
+    ]
+};
+await mission.HandleFinishAction(explicitMain, 123464, MainId);
+Check("SetCustomValue accepts the [mainId, key, value] form",
+    mission.GetMainMissionCustomValues(GateMainId).Any(x => x.Key == "Explicit" && x.CustomValue == 6) &&
+    mission.GetMainMissionCustomValues(MainId).All(x => x.Key != "Explicit"));
+Check("SetCustomValue [key, value] still targets the owning main",
+    mission.GetMainMissionCustomValues(MainId).Any(x => x.Key == "Implicit" && x.CustomValue == 7));
+Check("SetCustomValue ignores a three-string form without a numeric value",
+    mission.GetMainMissionCustomValues(GateMainId).All(x => x.Key != "BadValue") &&
+    mission.GetMainMissionCustomValues(MainId).All(x => x.Key != "BadValue" && x.Key != GateMainId.ToString()));
+
+// Finish actions ordering: SetFloorSavedValue runs first, the rest keep their authored order.
+// (The floor handler itself needs a scene; only the custom-value order is observable here.)
+var ordered = new ConfigMissionInfo
+{
+    SubMissionList =
+    [
+        new SubMissionInfo
+        {
+            ID = 123465,
+            FinishActionList =
+            [
+                new FinishActionInfo
+                {
+                    FinishActionType = FinishActionTypeEnum.SetCustomValue,
+                    FinishActionParaString = ["Order", "5"]
+                },
+                new FinishActionInfo
+                {
+                    FinishActionType = FinishActionTypeEnum.AddCustomValue,
+                    FinishActionParaString = ["Order", "2"]
+                }
+            ]
+        }
+    ]
+};
+await mission.HandleFinishAction(ordered, 123465, MainId);
+Check("non-floor finish actions keep their authored order",
+    mission.GetMainMissionCustomValues(MainId).Single(x => x.Key == "Order").CustomValue == 7);
+
+// A re-accepted main starts a new run: an add must not count on top of the previous run's total.
+const int ReacceptMainId = 3000004;
+var reacceptMain = new MainMissionExcel { MainMissionID = ReacceptMainId };
+reacceptMain.SetMissionInfo(new ConfigMissionInfo
+{
+    MainMissionID = ReacceptMainId,
+    SubMissionList = [new SubMissionInfo { ID = 123466 }]
+});
+GameData.MainMissionData[ReacceptMainId] = reacceptMain;
+mission.Data.SetMainMissionStatus(ReacceptMainId, MissionPhaseEnum.Accept);
+await mission.SetMainMissionCustomValue(ReacceptMainId, "Runs", 3, true);
+await mission.ReAcceptMainMission(ReacceptMainId, sendPacket: false);
+await mission.SetMainMissionCustomValue(ReacceptMainId, "Runs", 3, true);
+Check("re-accepting a main clears its custom values",
+    mission.GetMainMissionCustomValues(ReacceptMainId).Single(x => x.Key == "Runs").CustomValue == 3);
 
 var dataResponse = GetMissionDataScRsp.Parser.ParseFrom(new PacketGetMissionDataScRsp(player).Data);
 Check("GetMissionDataScRsp carries stored custom values",

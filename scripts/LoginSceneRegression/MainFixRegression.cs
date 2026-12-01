@@ -365,6 +365,27 @@ internal static class MainFixRegression
             await player.MessageManager!.FinishPerformSection(1508701);
             check("FinishPerformSection completes standalone IsPerformMessage sub-mission 105470503 (1508701)",
                 player.MissionManager.GetSubMissionStatus(105470503) == MissionPhaseEnum.Finish);
+            var performItem = GameData.MessageSectionConfigData.TryGetValue(1508701, out var performConfig)
+                ? performConfig.StartMessageItemIDList.FirstOrDefault()
+                : 0;
+            if (performItem > 0)
+            {
+                await player.MessageManager.FinishPerformSection(1508701, [performItem, performItem]);
+                await player.MessageManager.FinishPerformSection(1508701, [performItem]);
+                check("a resent FinishPerformSection does not repeat the confirmed history",
+                    player.MessageManager.GetMessageSectionData(1508701)?.ConfirmedItemIds
+                        .Count(id => id == performItem) == 1);
+            }
+        }
+        var idleSection = GameData.MessageSectionConfigData.Values.FirstOrDefault(section =>
+            !section.IsPerformMessage && player.MessageManager!.GetMessageSectionData(section.ID) == null);
+        if (idleSection != null)
+        {
+            await player.MessageManager!.FinishPerformSection(idleSection.ID);
+            await player.MessageManager.FinishPerformSection(999999999);
+            check("FinishPerformSection does not fabricate an ordinary or unknown section",
+                player.MessageManager.GetMessageSectionData(idleSection.ID) == null &&
+                player.MessageManager.GetMessageSectionData(999999999) == null);
         }
         if (GameData.SubMissionInfoData.ContainsKey(105470507))
         {

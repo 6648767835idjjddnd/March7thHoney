@@ -270,9 +270,15 @@ public class MessageManager(PlayerInstance player) : BasePlayerManager<MessageDa
             return;
         }
 
-        var groupId = GameData.MessageSectionConfigData.TryGetValue(sectionId, out var sectionConfig)
-            ? sectionConfig.GroupID
-            : 0;
+        // Only a perform message can finish without ever having been started: the client plays it on its
+        // own. For any other id (an ordinary section that is not running, or one with no config) this
+        // request stays the no-op FinishSection makes it, so it cannot complete a MessageSectionFinish
+        // sub-mission without the conversation or pile unknown ids up in the save.
+        if (!GameData.MessageSectionConfigData.TryGetValue(sectionId, out var sectionConfig) ||
+            !sectionConfig.IsPerformMessage)
+            return;
+
+        var groupId = sectionConfig.GroupID;
         if (!Data.Groups.TryGetValue(groupId, out var group))
         {
             group = new MessageGroupData
@@ -300,9 +306,10 @@ public class MessageManager(PlayerInstance player) : BasePlayerManager<MessageDa
             section.Status = MessageSectionStatus.MessageSectionFinish;
         }
 
+        // A resent request must not repeat the history, as in RecordConfirmedItems.
         if (confirmedItems != null)
             foreach (var itemId in confirmedItems)
-                if (itemId > 0)
+                if (itemId > 0 && !section.ConfirmedItemIds.Contains(itemId))
                     section.ConfirmedItemIds.Add(itemId);
 
         group.CurrentSectionId = sectionId;

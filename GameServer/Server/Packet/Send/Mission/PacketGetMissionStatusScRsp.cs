@@ -15,9 +15,8 @@ public class PacketGetMissionStatusScRsp : BasePacket
 
         foreach (var item in req.MainMissionIdList)
         {
-            var customValues = player.MissionManager!.GetMainMissionCustomValues((int)item);
-            if (customValues.Count > 0)
-                MissionSyncBuilder.FillMainMissionMcvList(proto.MainMissionMcvList, (int)item, customValues);
+            MissionSyncBuilder.FillMainMissionMcvList(proto.MainMissionMcvList, (int)item,
+                player.MissionManager!.GetMainMissionCustomValues((int)item));
 
             // The hub mission of an activity's standing entrance stays open for the client even though it
             // reads as finished here; calling it finished would unload the entrance NPC's group.
@@ -30,16 +29,6 @@ public class PacketGetMissionStatusScRsp : BasePacket
             else
             {
                 proto.UnfinishedMainMissionIdList.Add(item);
-            }
-
-            if (player.MissionManager.Data.MainMissionCustomValues.TryGetValue((int)item, out var records) &&
-                records.Count > 0)
-            {
-                proto.MainMissionMcvList.Add(new MainMissionCustomValue
-                {
-                    MainMissionId = item,
-                    CustomValueList = MissionSyncBuilder.BuildCustomValueList(records)
-                });
             }
         }
 
