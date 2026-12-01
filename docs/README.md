@@ -50,3 +50,5 @@ The project overview is the [README](../README.md), also available in
 - [Raw resource regression](testing/resource-regression.md)
 - [Mission unlock regression](testing/unlock-regression.md)
 - [Mission re-accept regression](testing/reaccept-regression.md)
+- [Mission graph regression](testing/mission-graph-regression.md)
+- [Mission predicate regression](testing/predicate-regression.md)

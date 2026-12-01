@@ -20,7 +20,9 @@ public class SummonUnitLevelTask
     {
         await ValueTask.CompletedTask;
 
-        return true;
+        // The server does not track adventure modifiers on summon units. Answering !Inverse keeps the
+        // dispatcher on SuccessTaskList, where "if NOT has modifier, AddMazeBuff" graphs deliver their buff.
+        return act is not PredicateConfigInfo { Inverse: true };
     }
 
     #endregion
@@ -86,7 +88,10 @@ public class SummonUnitLevelTask
             if (method == null) return null;
 
             var resp = await method(predicateTaskList.Predicate, targetEntities, summonUnit);
-            if (resp is true)
+            // Match LevelTask and AbilityLevelTask: Inverse must select the opposite branch.
+            var matches = resp is true && !predicateTaskList.Predicate.Inverse ||
+                          resp is false && predicateTaskList.Predicate.Inverse;
+            if (matches)
                 foreach (var task in predicateTaskList.SuccessTaskList)
                     await TriggerTask(task, targetEntities, summonUnit);
             else

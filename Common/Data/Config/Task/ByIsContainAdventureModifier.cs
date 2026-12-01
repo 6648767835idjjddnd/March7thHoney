@@ -13,7 +13,8 @@ public partial class ByIsContainAdventureModifier : PredicateConfigInfo
     {
         var info = new ByIsContainAdventureModifier
         {
-            Type = obj[nameof(Type)]!.ToObject<string>()!
+            Type = obj[nameof(Type)]!.ToObject<string>()!,
+            Inverse = obj[nameof(Inverse)]?.ToObject<bool>() ?? false
         };
 
         if (obj.TryGetValue(nameof(TargetType), out var value))

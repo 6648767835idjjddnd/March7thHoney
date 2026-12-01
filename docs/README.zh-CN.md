@@ -48,3 +48,5 @@
 - [原始资源加载回归](testing/resource-regression.zh-CN.md)
 - [任务解锁回归](testing/unlock-regression.zh-CN.md)
 - [任务重接受回归](testing/reaccept-regression.zh-CN.md)
+- [任务图谱回归](testing/mission-graph-regression.zh-CN.md)
+- [任务谓词回归](testing/predicate-regression.zh-CN.md)

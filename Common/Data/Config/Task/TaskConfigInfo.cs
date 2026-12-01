@@ -42,6 +42,10 @@ namespace March7thHoney.Data.Config.Task;
 [MemoryPackUnion(34, typeof(PropSetupTrigger))]
 [MemoryPackUnion(35, typeof(WaitCustomString))]
 [MemoryPackUnion(36, typeof(FinishPerformanceMission))]
+// Tags 35 and 36 are already owned by WaitCustomString and FinishPerformanceMission. New types use the
+// next free values so existing serialized tasks keep their original tag and stay readable.
+[MemoryPackUnion(37, typeof(PlayerRemoteControlOtherEntity))]
+[MemoryPackUnion(38, typeof(ByHeroGender))]
 public abstract partial class TaskConfigInfo
 {
     public string Type { get; set; } = "";

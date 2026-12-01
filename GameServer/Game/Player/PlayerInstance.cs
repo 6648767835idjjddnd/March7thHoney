@@ -256,6 +256,7 @@ public partial class PlayerInstance(PlayerData data)
 
         Components.Add(new SwitchHandComponent(this));
         Components.Add(new FiveDimComponent(this));
+        Components.Add(new RemoteControlComponent(this));
         Components.Add(new ActivityBangbooManager(this));
         Components.Add(new DailyActiveManager(this));
         Components.Add(new PetManager(this));
@@ -457,6 +458,8 @@ public partial class PlayerInstance(PlayerData data)
         DatabaseHelper.MarkDirty(Uid);
         B51RacingManager?.ClearRace();
         GridFightManager?.Persist();
+        // A control handover belongs to the session only; a disconnected client must not retain it on re-login.
+        GetComponentOrDefault<RemoteControlComponent>()?.ClearRemoteControl();
     }
 
     public async ValueTask SendPacket(BasePacket packet)

@@ -4,11 +4,13 @@ using March7thHoney.Data.Config;
 using March7thHoney.Data.Config.Scene;
 using March7thHoney.Data.Config.Task;
 using March7thHoney.Data.Excel;
+using March7thHoney.Enums.Avatar;
 using March7thHoney.Enums.Mission;
 using March7thHoney.Enums.Scene;
 using March7thHoney.Enums.Task;
 using March7thHoney.GameServer.Game.Avatar;
 using March7thHoney.GameServer.Game.Player;
+using March7thHoney.GameServer.Game.Player.Components;
 using March7thHoney.GameServer.Game.Scene;
 using March7thHoney.GameServer.Game.Scene.Entity;
 using March7thHoney.Proto;
@@ -228,6 +230,28 @@ public class LevelTask(PlayerInstance player)
         return null;
     }
 
+    /// <summary>
+    ///     Records the authoritative session state for a FakePlayer control handover. The visual handover and the
+    ///     client-side position/movement hints stay with the client's own level graph: this server has neither a
+    ///     FakePlayer entity nor a remote-control packet, so no state is created or sent beyond the component.
+    /// </summary>
+    public async ValueTask<object?> PlayerRemoteControlOtherEntity(TaskConfigInfo act, SubMissionData subMission,
+        GroupInfo? group = null)
+    {
+        await ValueTask.CompletedTask;
+
+        if (act is not PlayerRemoteControlOtherEntity remote || remote.SpecialNPCID <= 0) return null;
+        var state = Player.GetComponentOrDefault<RemoteControlComponent>();
+        if (state == null) return null; // level tasks cannot run before the player's components are wired
+
+        state.RemoteControlledNpcId = remote.SpecialNPCID;
+        state.RemoteControlSubMissionId = subMission?.SubMissionInfo?.ID ?? 0;
+        // Scene/group graphs pass a zero sub-mission; their main id is also zero and they are released by
+        // scene teardown rather than by mission completion.
+        state.RemoteControlMainMissionId = subMission?.MainMissionId ?? 0;
+        return null;
+    }
+
     public async ValueTask<object?> PredicateTaskList(TaskConfigInfo act, SubMissionData subMission,
         GroupInfo? group = null)
     {
@@ -239,8 +263,17 @@ public class LevelTask(PlayerInstance player)
             var method = GetOrCreateExecuteTask(methodName);
             if (method == null) return null;
 
+            // A cache written before a predicate got its typed model keeps the entry as the unknown
+            // fallback with the original Type string. Its handler cannot read the fields it needs, so the
+            // entry is treated like a predicate without a handler: neither branch runs.
+            if (predicateTaskList.Predicate is UnknownPredicateConfigInfo) return null;
+
             var resp = await method(predicateTaskList.Predicate, subMission, group);
-            if (resp is true)
+            // AbilityLevelTask applies Inverse at the same dispatch point. Mission graphs that declare it
+            // (10 handled predicates in the 4.7 resource dump) must select the same branch as ability graphs.
+            var matches = resp is true && !predicateTaskList.Predicate.Inverse ||
+                          resp is false && predicateTaskList.Predicate.Inverse;
+            if (matches)
                 foreach (var task in predicateTaskList.SuccessTaskList)
                     TriggerTask(task, subMission, group);
             else
@@ -615,6 +648,12 @@ public class LevelTask(PlayerInstance player)
     public async ValueTask<object?> PropStateExecute(TaskConfigInfo act, SubMissionData subMission,
         GroupInfo? group = null)
     {
+        // Inside a button callback this is the result of the player's press. The callback is dispatched
+        // early, at accept, so applying the state here would open and persist the prop before any
+        // interaction: a PropState finish check could then complete the sub without the press, and the
+        // real press would no longer find the prop in its source state.
+        if (ClientArmedDispatch.Value) return null;
+
         if (act is PropStateExecute propStateExecute)
         {
             // handle targetType
@@ -623,8 +662,17 @@ public class LevelTask(PlayerInstance player)
             var method = GetType().GetMethod(methodName);
             if (method != null)
             {
-                var resp = method.Invoke(this, [propStateExecute.TargetType, subMission, group]);
-                if (resp is EntityProp result) await result.SetState(propStateExecute.State);
+                // Target evaluators return ValueTask<object?> and are invoked through reflection, so Invoke
+                // returns a boxed ValueTask rather than the resolved entity. Await it before matching the
+                // result, otherwise SetState never runs for any PropStateExecute graph.
+                var invoked = method.Invoke(this, [propStateExecute.TargetType, subMission, group]);
+                var resolved = invoked switch
+                {
+                    ValueTask<object?> valueTask => await valueTask,
+                    Task<object?> task => await task,
+                    _ => invoked
+                };
+                if (resolved is EntityProp result) await result.SetState(propStateExecute.State);
             }
         }
 
@@ -634,6 +682,20 @@ public class LevelTask(PlayerInstance player)
     #endregion
 
     #region Task Condition
+
+    /// <summary>Evaluates the graph's ByHeroGender predicate against the player's Trailblazer gender.</summary>
+    public async ValueTask<object?> ByHeroGender(TaskConfigInfo act, SubMissionData subMission,
+        GroupInfo? group = null)
+    {
+        await ValueTask.CompletedTask;
+
+        if (act is not ByHeroGender byGender) return false;
+        var current = Player.Data.CurrentGender == Gender.Man
+            ? GenderTypeEnum.GENDER_MAN
+            : GenderTypeEnum.GENDER_WOMAN;
+        // PredicateTaskList applies Inverse; applying it here as well would cancel it out.
+        return byGender.Gender == current;
+    }
 
     public async ValueTask<object?> ByCompareSubMissionState(TaskConfigInfo act, SubMissionData subMission,
         GroupInfo? group = null)
