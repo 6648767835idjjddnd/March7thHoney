@@ -286,12 +286,22 @@ public partial class PlayerInstance(PlayerData data)
 
         if (MissionEnabled)
         {
-            await MissionManager!.RepairSkippedRogueTutorials();
-            await MissionManager!.AcceptMainMissionByCondition();
-            // Runs on every load, not just once: a save can stall at any point in the chain, and the
-            // pass is a no-op when every accepted main already has a running sub-mission.
-            await MissionManager.RepairStalledMainMissions(false);
-            await MissionManager.StartRunningMessageSections();
+            // No scene exists yet and the client is not logged in. Hold Story Line evaluation back
+            // during the mission bootstrap; StoryLineManager.OnLogin reconciles it silently.
+            StoryLineManager?.BeginDeferral();
+            try
+            {
+                await MissionManager!.RepairSkippedRogueTutorials();
+                await MissionManager!.AcceptMainMissionByCondition();
+                // Runs on every load, not just once: a save can stall at any point in the chain, and the
+                // pass is a no-op when every accepted main already has a running sub-mission.
+                await MissionManager.RepairStalledMainMissions(false);
+                await MissionManager.StartRunningMessageSections();
+            }
+            finally
+            {
+                StoryLineManager?.EndDeferral();
+            }
         }
 
         FriendManager!.PruneExpiredDevelopmentRecords();

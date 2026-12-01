@@ -106,12 +106,16 @@ public class CommandUnlockAll : ICommand
 
         List<int> allList = [.. swarmList, .. ggList, .. duList, .. udList];
 
-        foreach (var id in allList)
+        // One Story Line evaluation for the whole batch instead of one per accepted and finished mission.
+        await player.StoryLineManager!.RunDeferred(async () =>
         {
-            // finish mission
-            await player.MissionManager!.AcceptMainMission(id);
-            await player.MissionManager!.FinishMainMission(id);
-        }
+            foreach (var id in allList)
+            {
+                // finish mission
+                await player.MissionManager!.AcceptMainMission(id);
+                await player.MissionManager!.FinishMainMission(id);
+            }
+        });
 
         await arg.SendMsg(I18NManager.Translate("Game.Command.UnlockAll.UnlockedAll",
             I18NManager.Translate("Word.TypesOfRogue")));

@@ -12,7 +12,10 @@ public class PacketGetStoryLineInfoScRsp : BasePacket
         {
             CurStoryLineId = (uint)player.StoryLineManager!.StoryLineData.CurStoryLineId,
             UnfinishedStoryLineIdList =
-                { player.StoryLineManager!.StoryLineData.RunningStoryLines.Keys.Select(x => (uint)x) }
+                { player.StoryLineManager!.StoryLineData.RunningStoryLines.Keys.Select(x => (uint)x) },
+            // Same source as the info notify, so a full refresh cannot disagree with a later update.
+            TrialAvatarIdList =
+                { StoryLineTrialAvatarSync.InitTrialAvatarIds(player.StoryLineManager.StoryLineData.CurStoryLineId) }
         };
 
         SetData(proto);

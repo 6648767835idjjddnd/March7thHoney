@@ -448,6 +448,11 @@ public partial class MissionManager(PlayerInstance player) : BasePlayerManager<M
         Player.TaskManager?.MissionTaskTrigger.TriggerMissionTask(missionId);
 
         RefreshSubMissionSync(sync);
+        // SubMissionTaken conditions become satisfied on acceptance. A silent acceptance must not push
+        // scene or lineup packets through the evaluator; the caller that publishes the merged sync
+        // evaluates instead. During a mission completion the Story Line manager defers this call until
+        // the finish actions have run.
+        if (sendPacket && Player.StoryLineManager != null) await Player.StoryLineManager.EvaluateTransitions();
         return sync;
     }
 
@@ -501,6 +506,9 @@ public partial class MissionManager(PlayerInstance player) : BasePlayerManager<M
             await HandleFinishType(MissionFinishTypeEnum.FinishDailyMissionCnt);
         }
 
+        // Inside a mission completion this is deferred to the outermost FinishSubMission, which performs
+        // a single evaluation for the whole chain; direct callers evaluate force-finished subs here.
+        if (Player.StoryLineManager != null) await Player.StoryLineManager.EvaluateTransitions();
         await Player.RaidManager!.CheckIfLeaveRaid();
     }
 
@@ -529,13 +537,33 @@ public partial class MissionManager(PlayerInstance player) : BasePlayerManager<M
 
     public async ValueTask FinishSubMission(int missionId)
     {
-        if (!Enabled || IsCompletedActivitySubMission(missionId)) return;
+        // Successors accepted by this completion would otherwise evaluate Story Line transitions
+        // before the finish actions run, and an automatic finish would pre-empt a configured
+        // ChangeStoryLine exit. Hold the evaluator back and run it once after the whole completion.
+        var storyLine = Player.StoryLineManager;
+        bool finished;
+        storyLine?.BeginDeferral();
+        try
+        {
+            finished = await FinishSubMissionCore(missionId);
+        }
+        finally
+        {
+            storyLine?.EndDeferral();
+        }
+
+        if (finished && storyLine != null) await storyLine.EvaluateTransitions();
+    }
+
+    private async ValueTask<bool> FinishSubMissionCore(int missionId)
+    {
+        if (!Enabled || IsCompletedActivitySubMission(missionId)) return false;
         GameData.SubMissionInfoData.TryGetValue(missionId, out var subMission);
-        if (subMission == null) return;
+        if (subMission == null) return false;
         var mainMissionId = subMission.MainMissionId;
-        if (Data.GetSubMissionStatus(missionId) != MissionPhaseEnum.Accept) return; // not accepted
+        if (Data.GetSubMissionStatus(missionId) != MissionPhaseEnum.Accept) return false; // not accepted
         GameData.MainMissionData.TryGetValue(mainMissionId, out var mainMission); // get main mission
-        if (mainMission == null) return;
+        if (mainMission == null) return false;
         Data.SetSubMissionStatus(missionId, MissionPhaseEnum.Finish); // set finish
 
         await SetMissionProgress(missionId, subMission.SubMissionInfo?.Progress ?? 1);
@@ -602,9 +630,7 @@ public partial class MissionManager(PlayerInstance player) : BasePlayerManager<M
 
         // handle reward
         await HandleSubMissionReward(missionId);
-        //Player.StoryLineManager!.CheckIfEnterStoryLine();
-        //Player.StoryLineManager!.CheckIfFinishStoryLine();
-
+        return true;
     }
 
     // Accept the sub-missions unlocked by finishing one, honoring AnySequence (OR) / MultiSequence (AND) gates.
@@ -980,6 +1006,9 @@ public partial class MissionManager(PlayerInstance player) : BasePlayerManager<M
         RefreshSubMissionSync(sync);
         if (sync.MissionList.Count > 0 || sync.NLPKLNDCMOC.Count > 0)
             await Player.SendPacket(new PacketPlayerSyncScNotify(sync));
+        // The subs above were accepted silently; evaluate Story Line transitions now that they are published.
+        if (sync.MissionList.Count > 0 && Player.StoryLineManager != null)
+            await Player.StoryLineManager.EvaluateTransitions();
     }
 
     /// <summary>
@@ -1172,6 +1201,9 @@ public partial class MissionManager(PlayerInstance player) : BasePlayerManager<M
         MissionSyncBuilder.AttachCustomValues(sync, mainMissionId, records);
         RefreshSubMissionSync(sync);
         await Player.SendPacket(new PacketPlayerSyncScNotify(sync));
+        // Gated subs were accepted silently above; see ApplyCustomValues.
+        if (sync.MissionList.Count > 0 && Player.StoryLineManager != null)
+            await Player.StoryLineManager.EvaluateTransitions();
     }
 
     public async ValueTask AddMissionProgress(int missionId, int progress)

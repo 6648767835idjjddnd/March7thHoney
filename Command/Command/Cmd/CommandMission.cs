@@ -23,7 +23,12 @@ public class CommandMission : ICommand
 
         var mission = arg.Target!.Player!.MissionManager!;
         var count = mission.GetRunningSubMissionIdList().Count;
-        foreach (var id in mission.GetRunningSubMissionIdList()) await mission.FinishSubMission(id);
+        // One Story Line evaluation for the whole batch: per-mission evaluation would enter and leave
+        // every line the batch passes through, each with its own teleport and lineup swap.
+        await arg.Target.Player!.StoryLineManager!.RunDeferred(async () =>
+        {
+            foreach (var id in mission.GetRunningSubMissionIdList()) await mission.FinishSubMission(id);
+        });
         await arg.SendMsg(I18NManager.Translate("Game.Command.Mission.AllRunningMissionsFinished", count.ToString()));
     }
 

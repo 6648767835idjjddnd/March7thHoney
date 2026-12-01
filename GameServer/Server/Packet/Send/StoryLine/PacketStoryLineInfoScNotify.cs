@@ -1,4 +1,3 @@
-using March7thHoney.Data;
 using March7thHoney.GameServer.Game.Player;
 using March7thHoney.Kcp;
 using March7thHoney.Proto;
@@ -22,9 +21,8 @@ public class PacketStoryLineInfoScNotify : BasePacket
         if (!proto.UnfinishedStoryLineIdList.Contains(proto.CurStoryLineId))
             proto.UnfinishedStoryLineIdList.Add(proto.CurStoryLineId);
 
-        GameData.StroyLineTrialAvatarDataData.TryGetValue(player.StoryLineManager!.StoryLineData.CurStoryLineId,
-            out var storyExcel);
-        if (storyExcel != null) proto.TrialAvatarIdList.AddRange(storyExcel.InitTrialAvatarList.Select(x => (uint)x));
+        proto.TrialAvatarIdList.AddRange(
+            StoryLineTrialAvatarSync.InitTrialAvatarIds(player.StoryLineManager!.StoryLineData.CurStoryLineId));
 
         SetData(proto);
     }

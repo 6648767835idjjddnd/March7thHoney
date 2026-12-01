@@ -36,7 +36,7 @@ def main():
         run(['dotnet', 'build', 'March7thHoney.sln', '-c', 'Release', '-m:1', '-p:UseSharedCompilation=false'])
     for name in ['AuthRegression', 'WebServerRegression', 'KcpSecurityRegression', 'KcpAdmissionRegression',
                  'InventoryRegression', 'SourceGenRegression', 'UnlockRegression', 'ReacceptRegression',
-                 'CustomValueRegression']:
+                 'CustomValueRegression', 'StoryLineLifecycleRegression', 'TrialAvatarRegression']:
         project = f'scripts/{name}/{name}.csproj'
         run(['dotnet', 'build', project, '-c', 'Release', '-m:1', '-p:UseSharedCompilation=false'])
         run(['dotnet', 'run', '--project', project, '-c', 'Release', '--no-build', '--no-restore'])
