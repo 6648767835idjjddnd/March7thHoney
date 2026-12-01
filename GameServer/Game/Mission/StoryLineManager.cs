@@ -6,6 +6,7 @@ using March7thHoney.Enums.Mission;
 using March7thHoney.GameServer.Game.Player;
 using March7thHoney.GameServer.Server.Packet.Send.Lineup;
 using March7thHoney.GameServer.Server.Packet.Send.StoryLine;
+using March7thHoney.Kcp;
 using March7thHoney.Proto;
 using March7thHoney.Util;
 
@@ -23,6 +24,15 @@ public class StoryLineManager(PlayerInstance player) : BasePlayerManager(player)
     private bool _evaluating;
     private bool _evaluationPending;
 
+    // While a mission completion or a bulk mission command is in progress, automatic evaluation is
+    // held back so the configured finish actions (ChangeStoryLine) run first. The owner of the
+    // deferral evaluates once after it ends.
+    private int _deferDepth;
+
+    // Set for the duration of a login-time evaluation: state is reconciled, but no packet is sent and
+    // no scene is pushed, because the client pulls Story Line, lineup and scene state after login.
+    private bool _silent;
+
     public StoryLineData StoryLineData { get; set; } =
         DatabaseHelper.Instance!.GetInstanceOrCreateNew<StoryLineData>(player.Uid);
 
@@ -31,15 +41,17 @@ public class StoryLineManager(PlayerInstance player) : BasePlayerManager(player)
     ///     satisfy a Story Line condition calls this once. Re-entrant calls only request another pass;
     ///     the outermost invocation performs all passes, so no transition is processed twice.
     /// </summary>
-    public async ValueTask EvaluateTransitions()
+    /// <param name="sendPacket">False reconciles the state without notifying the client.</param>
+    public async ValueTask EvaluateTransitions(bool sendPacket = true)
     {
-        if (_evaluating)
+        if (_evaluating || _deferDepth > 0)
         {
             _evaluationPending = true;
             return;
         }
 
         _evaluating = true;
+        _silent = !sendPacket;
         try
         {
             for (var pass = 1; pass <= MaxTransitionPasses; pass++)
@@ -64,10 +76,42 @@ public class StoryLineManager(PlayerInstance player) : BasePlayerManager(player)
         finally
         {
             _evaluating = false;
+            _silent = false;
             // Deliberately do not clear _evaluationPending here: a retained request must survive so a
             // later evaluation can continue it. Normal completion leaves it false on the final pass.
         }
     }
+
+    /// <summary>
+    ///     Holds automatic evaluation back until the matching <see cref="EndDeferral" />. Explicit
+    ///     transitions (a ChangeStoryLine finish action, a client switch) are not affected. The caller
+    ///     runs <see cref="EvaluateTransitions" /> itself after ending the deferral, so a configured
+    ///     action always precedes the evaluator and the evaluator only acts when no action did.
+    /// </summary>
+    public void BeginDeferral() => _deferDepth++;
+
+    public void EndDeferral()
+    {
+        if (_deferDepth > 0) _deferDepth--;
+    }
+
+    /// <summary>Runs a batch of mission mutations and evaluates Story Line transitions once at the end.</summary>
+    public async ValueTask RunDeferred(Func<ValueTask> batch)
+    {
+        BeginDeferral();
+        try
+        {
+            await batch();
+        }
+        finally
+        {
+            EndDeferral();
+        }
+
+        await EvaluateTransitions();
+    }
+
+    private ValueTask Notify(BasePacket packet) => _silent ? ValueTask.CompletedTask : Player.SendPacket(packet);
 
     /// <summary>
     ///     Entry-only evaluation, kept for callers that deliberately scope the check. Production mission
@@ -130,7 +174,7 @@ public class StoryLineManager(PlayerInstance player) : BasePlayerManager(player)
         foreach (var id in completed) StoryLineData.RunningStoryLines.Remove(id);
         DatabaseHelper.MarkDirty(Player.Uid);
         // The client renders RunningStoryLines as its unfinished list; publish the removal.
-        await Player.SendPacket(new PacketStoryLineInfoScNotify(Player));
+        await Notify(new PacketStoryLineInfoScNotify(Player));
     }
 
     private bool IsStoryLineCompleted(int storyLineId)
@@ -151,8 +195,11 @@ public class StoryLineManager(PlayerInstance player) : BasePlayerManager(player)
         var status = Player.MissionManager!.GetSubMissionStatus(condition.Param);
         return condition.Type switch
         {
-            // "Taken" means the sub-mission is accepted (running), not merely finished.
-            StoryLineConditionTypeEnum.SubMissionTaken => status == MissionPhaseEnum.Accept,
+            // A sub-mission that was taken and has since finished is still taken. Treating only the
+            // running phase as taken would make an end condition of this type unsatisfied again once
+            // the sub finishes, and a long-finished line would be entered anew.
+            StoryLineConditionTypeEnum.SubMissionTaken =>
+                status is MissionPhaseEnum.Accept or MissionPhaseEnum.Finish,
             StoryLineConditionTypeEnum.FinishSubMission => status == MissionPhaseEnum.Finish,
             _ => false
         };
@@ -169,7 +216,7 @@ public class StoryLineManager(PlayerInstance player) : BasePlayerManager(player)
             // without re-running initialization, lineup setup, notifications or record creation.
             if (entryId > 0 && GameData.StoryLineData.ContainsKey(storyLineId))
             {
-                await Player.EnterSceneByEntranceId(entryId, anchorGroupId, anchorId, true);
+                await Player.EnterSceneByEntranceId(entryId, anchorGroupId, anchorId, !_silent);
                 // The reposition is a real scene change for this line. Keep the saved baseline in sync,
                 // otherwise switching away and back (or relogging) restores the pre-reposition location.
                 if (StoryLineData.RunningStoryLines.TryGetValue(storyLineId, out var current))
@@ -218,24 +265,24 @@ public class StoryLineManager(PlayerInstance player) : BasePlayerManager(player)
         StoryLineData.CurStoryLineId = storyExcel.StoryLineID;
         DatabaseHelper.MarkDirty(Player.Uid);
 
-        await Player.SendPacket(new PacketStoryLineInfoScNotify(Player));
-        await Player.SendPacket(new PacketSyncLineupNotify(Player.LineupManager!.GetCurLineup()!));
+        await Notify(new PacketStoryLineInfoScNotify(Player));
+        await Notify(new PacketSyncLineupNotify(Player.LineupManager!.GetCurLineup()!));
 
         if (entryId > 0)
         {
-            await Player.EnterSceneByEntranceId(entryId, anchorGroupId, anchorId, true);
+            await Player.EnterSceneByEntranceId(entryId, anchorGroupId, anchorId, !_silent);
         }
         else
         {
             if (lineInfo == null)
                 await Player.EnterSceneByEntranceId(storyExcel.InitEntranceID, storyExcel.InitGroupID,
-                    storyExcel.InitAnchorID, true);
+                    storyExcel.InitAnchorID, !_silent);
             else
                 await Player.LoadScene(lineInfo.SavedPlaneId, lineInfo.SavedFloorId, lineInfo.SavedEntryId,
-                    lineInfo.SavedPos, lineInfo.SavedRot, true);
+                    lineInfo.SavedPos, lineInfo.SavedRot, !_silent);
         }
 
-        await Player.SendPacket(
+        await Notify(
             new PacketChangeStoryLineFinishScNotify(storyExcel.StoryLineID, ChangeStoryLineAction.FinishAction));
 
         // The entrance may have changed the player's position and lineup; persist the restored values.
@@ -258,22 +305,23 @@ public class StoryLineManager(PlayerInstance player) : BasePlayerManager(player)
             return;
         }
 
-        // An explicit client switch is a deliberate re-entry: it overrides the completion marker left by
-        // a normal finish. Automatic evaluation must not do so, or a forced re-accept would resurrect the
-        // line and teleport the player back to its initial entrance.
-        StoryLineData.CompletedStoryLineIds.Remove(storyLineId);
         StoryLineData.RunningStoryLines.TryGetValue(storyLineId, out var lineInfo);
         if (lineInfo == null)
         {
+            // The id comes straight from the client's EnterSceneCsReq. Without a running record the
+            // line may only be entered while its begin condition holds; otherwise any configured line
+            // could be entered by a player who never reached it. Validate before mutating anything.
+            if (!GameData.StoryLineData.TryGetValue(storyLineId, out var storyExcel) || storyExcel == null) return;
+            if (!IsConditionSatisfied(storyExcel.BeginCondition)) return;
+
             // An account can be deep in a mission while CurStoryLineId is still 0 and RunningStoryLines
-            // is empty (for example after a /mission start that bypassed BeginCondition). An explicit
+            // is empty (for example a save from before automatic evaluation existed). An explicit
             // switch must not silently fail for lack of a saved record. Materialize one from the live
             // position and lineup - the same baseline InitStoryLine records when its configured entrance
             // is absent. Unknown line ids are still rejected. Many rows do carry InitEntranceID, but the
             // entry_id == 0 switch path promises the story's saved position, and there is no evidence
             // that a first-entry teleport belongs here. Whether to override the live position with the
             // configured entrance is not known, so no relocation is invented.
-            if (!GameData.StoryLineData.TryGetValue(storyLineId, out var storyExcel) || storyExcel == null) return;
             lineInfo = new StoryLineInfo
             {
                 StoryLineId = storyExcel.StoryLineID,
@@ -287,6 +335,11 @@ public class StoryLineManager(PlayerInstance player) : BasePlayerManager(player)
             StoryLineData.RunningStoryLines[storyLineId] = lineInfo;
             DatabaseHelper.MarkDirty(Player.Uid);
         }
+
+        // An explicit client switch is a deliberate re-entry: it overrides the completion marker left by
+        // a normal finish. Automatic evaluation must not do so, or a forced re-accept would resurrect the
+        // line and teleport the player back to its initial entrance.
+        StoryLineData.CompletedStoryLineIds.Remove(storyLineId);
 
         if (StoryLineData.CurStoryLineId == 0) // not in any story line
         {
@@ -411,25 +464,31 @@ public class StoryLineManager(PlayerInstance player) : BasePlayerManager(player)
         StoryLineData.OldRot = new Position();
         DatabaseHelper.MarkDirty(Player.Uid);
 
-        await Player.SendPacket(new PacketSyncLineupNotify(Player.LineupManager!.GetCurLineup()!));
-        await Player.SendPacket(new PacketStoryLineInfoScNotify(Player));
-        await Player.SendPacket(new PacketChangeStoryLineFinishScNotify(0, ChangeStoryLineAction.None));
+        await Notify(new PacketSyncLineupNotify(Player.LineupManager!.GetCurLineup()!));
+        await Notify(new PacketStoryLineInfoScNotify(Player));
+        await Notify(new PacketChangeStoryLineFinishScNotify(0, ChangeStoryLineAction.None));
 
         if (tp)
         {
             if (entryId > 0)
-                await Player.EnterSceneByEntranceId(entryId, anchorGroupId, anchorId, true);
+                await Player.EnterSceneByEntranceId(entryId, anchorGroupId, anchorId, !_silent);
             else
-                await Player.LoadScene(oldPlaneId, oldFloorId, oldEntryId, oldPos, oldRot, true);
+                await Player.LoadScene(oldPlaneId, oldFloorId, oldEntryId, oldPos, oldRot, !_silent);
         }
         DatabaseHelper.MarkDirty(Player.Uid);
     }
 
     public async ValueTask OnLogin()
     {
-        await Player.SendPacket(new PacketStoryLineInfoScNotify(Player));
         // Re-evaluate on every login: a save can be written between a mission mutation and its
-        // transition, and the guards make this a no-op when no condition changed.
-        await EvaluateTransitions();
+        // transition, and the guards make this a no-op when no condition changed. This runs before the
+        // login response and before the saved scene is loaded, so it only reconciles state; the client
+        // pulls the result afterwards. A resurrected challenge or a saved raid owns the extra lineup and
+        // the saved location, so no transition is applied over one; the next mission change evaluates.
+        var runActive = Player.ChallengeManager?.ChallengeInstance != null ||
+                        Player.ChallengeTierceManager?.CurrentInstance != null ||
+                        Player.RaidManager?.Data.CurRaidId is > 0;
+        if (!runActive) await EvaluateTransitions(sendPacket: false);
+        await Player.SendPacket(new PacketStoryLineInfoScNotify(Player));
     }
 }

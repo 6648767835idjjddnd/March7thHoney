@@ -201,7 +201,7 @@ async Task<(PlayerInstance Player, int Line, int Begin, int End)> Fixture(
 // 2. SubMissionTaken satisfied on acceptance (the 1043673 case).
 {
     var (p, line, begin, _) = await Fixture();
-    await p.MissionManager!.AcceptSubMission(begin, sendPacket: false);
+    await p.MissionManager!.AcceptSubMission(begin, sendPacket: true);
     Check("SubMissionTaken satisfied on acceptance",
         p.MissionManager.Data.GetSubMissionStatus(begin) == MissionPhaseEnum.Accept &&
         p.StoryLineManager!.StoryLineData.CurStoryLineId == line &&
@@ -340,7 +340,7 @@ async Task<(PlayerInstance Player, int Line, int Begin, int End)> Fixture(
 }
 
 // 13. Direct FinishMainMission (the /mission finishmain bypass case). Force-finished subs satisfy a
-//     FinishSubMission begin condition; SubMissionTaken would no longer be true after the force-set.
+//     FinishSubMission begin condition.
 {
     var (p, line, begin, _) = await Fixture(beginType: StoryLineConditionTypeEnum.FinishSubMission);
     var mainId = GameData.MainMissionData.Keys.Single();
@@ -578,7 +578,7 @@ async Task<(PlayerInstance Player, int Line, int Begin, int End)> Fixture(
     var (p, line, begin, _) = await Fixture();
     p.MissionManager!.Data.SetSubMissionStatus(begin, MissionPhaseEnum.Accept);
     var mainId = GameData.MainMissionData.Keys.Single();
-    await p.MissionManager.ReAcceptMainMission(mainId, sendPacket: false);
+    await p.MissionManager.ReAcceptMainMission(mainId);
     Check("reaccept reconciles the active line through the evaluator",
         p.StoryLineManager!.StoryLineData.CurStoryLineId == line &&
         p.StoryLineManager.StoryLineData.RunningStoryLines.ContainsKey(line));
@@ -639,7 +639,7 @@ async Task<(PlayerInstance Player, int Line, int Begin, int End)> Fixture(
     var entryBefore = p.Data.EntryId;
     var planeBefore = p.Data.PlaneId;
     var floorBefore = p.Data.FloorId;
-    await p.MissionManager.ReAcceptMainMission(mainId, sendPacket: false);
+    await p.MissionManager.ReAcceptMainMission(mainId);
     Check("reaccept of an active line with unsatisfied EndCondition leaves it active",
         p.StoryLineManager.StoryLineData.CurStoryLineId == line &&
         p.MissionManager.Data.GetSubMissionStatus(begin) == MissionPhaseEnum.Accept &&
@@ -814,7 +814,7 @@ async Task<(PlayerInstance Player, int Line, int Begin, int End)> Fixture(
 
     var mainId = GameData.MainMissionData.Keys.Single();
     var entryBefore = p.Data.EntryId;
-    await p.MissionManager.ReAcceptMainMission(mainId, sendPacket: false);
+    await p.MissionManager.ReAcceptMainMission(mainId);
     Check("reaccept of a completed line does not resurrect or teleport",
         p.StoryLineManager.StoryLineData.CurStoryLineId == 0 &&
         !p.StoryLineManager.StoryLineData.RunningStoryLines.ContainsKey(line) &&
@@ -838,6 +838,204 @@ async Task<(PlayerInstance Player, int Line, int Begin, int End)> Fixture(
     Check("same-ID entrance updates the saved record",
         record.SavedEntryId == entrance && record.SavedPlaneId == plane && record.SavedFloorId == floor);
     Check("same-ID entrance marks dirty", IsDirty(p.Uid));
+}
+
+// 41. An end sub-mission that unlocks a follow-up and carries a ChangeStoryLine exit action. Accepting
+//     the follow-up must not let the evaluator finish the line first: the player has to land on the
+//     action's entrance, not on the pre-story position, and the scene is loaded once.
+{
+    var (p, line, begin, end) = await Fixture();
+    const int plane = 997;
+    const int before = 997101;
+    const int inside = 997102;
+    const int exit = 997103;
+    RegisterSyntheticEntrance(before, plane, before);
+    RegisterSyntheticEntrance(inside, plane, inside);
+    RegisterSyntheticEntrance(exit, plane, exit);
+    GameData.StoryLineData[line].InitEntranceID = inside;
+    GameData.StoryLineData[line].InitGroupID = 1;
+    GameData.StoryLineData[line].InitAnchorID = 1;
+
+    var mainId = GameData.MainMissionData.Keys.Single();
+    var info = GameData.MainMissionData[mainId].MissionInfo;
+    var next = 990601 + p.Uid;
+    var nextInfo = new SubMissionInfo
+    {
+        ID = next,
+        MainMissionID = mainId,
+        FinishType = MissionFinishTypeEnum.Talk,
+        Progress = 1,
+        TakeType = SubMissionTakeTypeEnum.MultiSequence,
+        TakeParamIntList = [end],
+        FinishActionList = []
+    };
+    info.SubMissionList.Add(nextInfo);
+    info.FinishSubMissionList.Add(next);
+    GameData.MainMissionData[mainId].SubMissionIds = [begin, end, next];
+    GameData.SubMissionInfoData[next] = new SubMissionData(next)
+    {
+        MainMissionId = mainId,
+        SubMissionInfo = nextInfo,
+        MainMissionInfo = info
+    };
+    info.SubMissionList.Find(x => x.ID == end)!.FinishActionList =
+    [
+        new FinishActionInfo
+        {
+            FinishActionType = FinishActionTypeEnum.ChangeStoryLine,
+            FinishActionPara = [0, exit, 1, 1]
+        }
+    ];
+
+    // A running EnterFloor sub observes every scene placement.
+    var probeMain = 993501 + p.Uid;
+    var probeSub = 993601 + p.Uid;
+    RegisterMain(probeMain, [probeSub]);
+    var probeInfo = GameData.SubMissionInfoData[probeSub].SubMissionInfo!;
+    probeInfo.FinishType = MissionFinishTypeEnum.EnterFloor;
+    probeInfo.ParamInt2 = 999999;
+    p.MissionManager!.Data.SetMainMissionStatus(probeMain, MissionPhaseEnum.Accept);
+    await p.MissionManager.AcceptSubMission(probeSub, sendPacket: false);
+
+    await p.EnterSceneByEntranceId(before, 1, 1, false);
+    p.MissionManager.Data.SetSubMissionStatus(begin, MissionPhaseEnum.Accept);
+    await p.StoryLineManager!.EvaluateTransitions();
+    var entered = p.StoryLineManager.StoryLineData.CurStoryLineId == line && p.Data.EntryId == inside &&
+                  p.StoryLineManager.StoryLineData.OldEntryId == before;
+    p.MissionManager.Data.SetSubMissionStatus(begin, MissionPhaseEnum.Finish);
+    p.MissionManager.Data.SetSubMissionStatus(end, MissionPhaseEnum.Accept);
+
+    var originalHandler = MissionManager.FinishTypeHandlers[MissionFinishTypeEnum.EnterFloor];
+    MissionManager.FinishTypeHandlers[MissionFinishTypeEnum.EnterFloor] = new SceneLoadCounter();
+    SceneLoadCounter.Reset(p.SceneInstance);
+    try
+    {
+        await p.MissionManager.FinishSubMission(end);
+    }
+    finally
+    {
+        MissionManager.FinishTypeHandlers[MissionFinishTypeEnum.EnterFloor] = originalHandler;
+    }
+
+    Check("fixture entered the line away from the pre-story position", entered);
+    Check("end sub with a follow-up still accepts the follow-up",
+        p.MissionManager.Data.GetSubMissionStatus(next) == MissionPhaseEnum.Accept);
+    Check("ChangeStoryLine exit action wins over the automatic finish",
+        p.StoryLineManager.StoryLineData.CurStoryLineId == 0 && p.Data.EntryId == exit &&
+        p.Data.FloorId == exit);
+    Check("exit through the action loads the scene once", SceneLoadCounter.Loads == 1);
+    Check("line finished by its exit action is marked completed, not left running",
+        !p.StoryLineManager.StoryLineData.RunningStoryLines.ContainsKey(line) &&
+        p.StoryLineManager.StoryLineData.CompletedStoryLineIds.Contains(line));
+}
+
+// 42. Without a configured exit action the evaluator still finishes the line after the completion.
+{
+    var (p, line, begin, end) = await Fixture();
+    p.MissionManager!.Data.SetSubMissionStatus(begin, MissionPhaseEnum.Accept);
+    await p.StoryLineManager!.EvaluateTransitions();
+    p.MissionManager.Data.SetSubMissionStatus(end, MissionPhaseEnum.Accept);
+    await p.MissionManager.FinishSubMission(end);
+    Check("automatic finish still applies when no action handled the exit",
+        p.StoryLineManager.StoryLineData.CurStoryLineId == 0 &&
+        !p.StoryLineManager.StoryLineData.RunningStoryLines.ContainsKey(line));
+}
+
+// 43. A client switch to a line that is neither running nor startable is rejected before any state
+//     changes, on both the direct path and the EnterScene path.
+{
+    var (p, line, begin, _) = await Fixture();
+    p.StoryLineManager!.StoryLineData.CompletedStoryLineIds.Add(line);
+    await p.StoryLineManager.EnterStoryLine(line, false);
+    Check("explicit switch is rejected while the begin condition is unmet",
+        p.StoryLineManager.StoryLineData.CurStoryLineId == 0 &&
+        p.StoryLineManager.StoryLineData.RunningStoryLines.Count == 0);
+    var result = await p.TryEnterScene(0, 0, false, line);
+    Check("EnterScene switch is rejected while the begin condition is unmet",
+        !result.Success && p.StoryLineManager.StoryLineData.CurStoryLineId == 0 &&
+        p.StoryLineManager.StoryLineData.RunningStoryLines.Count == 0);
+    Check("a rejected switch leaves the completion marker alone",
+        p.StoryLineManager.StoryLineData.CompletedStoryLineIds.Contains(line));
+    p.MissionManager!.Data.SetSubMissionStatus(begin, MissionPhaseEnum.Accept);
+    await p.StoryLineManager.EnterStoryLine(line, false);
+    Check("explicit switch succeeds once the begin condition holds",
+        p.StoryLineManager.StoryLineData.CurStoryLineId == line &&
+        !p.StoryLineManager.StoryLineData.CompletedStoryLineIds.Contains(line));
+}
+
+// 44. A taken-then-finished sub-mission still counts as taken. A save without the completion marker
+//     (written before the marker existed) must not be entered again, neither by a mission change nor
+//     at login.
+{
+    var (p, line, begin, end) = await Fixture(beginType: StoryLineConditionTypeEnum.FinishSubMission,
+        endType: StoryLineConditionTypeEnum.SubMissionTaken);
+    p.MissionManager!.Data.SetSubMissionStatus(begin, MissionPhaseEnum.Finish);
+    await p.StoryLineManager!.EvaluateTransitions();
+    var entered = p.StoryLineManager.StoryLineData.CurStoryLineId == line;
+    p.MissionManager.Data.SetSubMissionStatus(end, MissionPhaseEnum.Accept);
+    await p.StoryLineManager.EvaluateTransitions();
+    Check("SubMissionTaken end condition finishes the line on acceptance",
+        entered && p.StoryLineManager.StoryLineData.CurStoryLineId == 0);
+    p.MissionManager.Data.SetSubMissionStatus(end, MissionPhaseEnum.Finish);
+    p.StoryLineManager.StoryLineData.CompletedStoryLineIds.Clear();
+    await p.StoryLineManager.EvaluateTransitions();
+    Check("a finished end sub still counts as taken without a completion marker",
+        p.StoryLineManager.StoryLineData.CurStoryLineId == 0 &&
+        p.StoryLineManager.StoryLineData.RunningStoryLines.Count == 0);
+    await p.StoryLineManager.OnLogin();
+    Check("login does not re-enter a line finished before the completion marker existed",
+        p.StoryLineManager.StoryLineData.CurStoryLineId == 0 &&
+        p.StoryLineManager.StoryLineData.RunningStoryLines.Count == 0);
+}
+
+// 45. Login does not start a line over a saved raid; the next evaluation without one does.
+{
+    var (p, line, begin, _) = await Fixture();
+    p.MissionManager!.Data.SetSubMissionStatus(begin, MissionPhaseEnum.Accept);
+    p.RaidManager!.Data.CurRaidId = 1;
+    await p.StoryLineManager!.OnLogin();
+    Check("login does not start a line over a saved raid",
+        p.StoryLineManager.StoryLineData.CurStoryLineId == 0 &&
+        p.StoryLineManager.StoryLineData.RunningStoryLines.Count == 0);
+    p.RaidManager.Data.CurRaidId = 0;
+    await p.StoryLineManager.OnLogin();
+    Check("login starts the line once no raid owns the lineup",
+        p.StoryLineManager.StoryLineData.CurStoryLineId == line);
+}
+
+// 46. A silent acceptance does not evaluate, and a deferred batch evaluates once at its end.
+{
+    var (p, line, begin, _) = await Fixture();
+    await p.MissionManager!.AcceptSubMission(begin, sendPacket: false);
+    Check("silent acceptance does not run the evaluator",
+        p.MissionManager.Data.GetSubMissionStatus(begin) == MissionPhaseEnum.Accept &&
+        p.StoryLineManager!.StoryLineData.CurStoryLineId == 0);
+    await p.StoryLineManager!.EvaluateTransitions();
+    Check("the publishing caller's evaluation enters the line",
+        p.StoryLineManager.StoryLineData.CurStoryLineId == line);
+}
+{
+    var (p, line, begin, end) = await Fixture();
+    var insideBatch = -1;
+    await p.StoryLineManager!.RunDeferred(async () =>
+    {
+        await p.MissionManager!.AcceptSubMission(begin, sendPacket: true);
+        insideBatch = p.StoryLineManager.StoryLineData.CurStoryLineId;
+        await p.MissionManager.FinishSubMission(begin);
+        await p.MissionManager.AcceptSubMission(end, sendPacket: true);
+        await p.MissionManager.FinishSubMission(end);
+    });
+    Check("a deferred batch does not evaluate per mission", insideBatch == 0);
+    Check("a batch that satisfies begin and end never enters the line",
+        p.StoryLineManager.StoryLineData.CurStoryLineId == 0 &&
+        p.StoryLineManager.StoryLineData.RunningStoryLines.Count == 0);
+}
+{
+    var (p, line, begin, _) = await Fixture();
+    await p.StoryLineManager!.RunDeferred(async () =>
+        await p.MissionManager!.AcceptSubMission(begin, sendPacket: true));
+    Check("a deferred batch evaluates once at its end",
+        p.StoryLineManager.StoryLineData.CurStoryLineId == line);
 }
 
 Console.WriteLine($"Story Line lifecycle checks: {checks}, failures: {failures.Count}");
@@ -872,6 +1070,33 @@ sealed class ProbeFinishTypeHandler : MissionFinishTypeHandler
             ObservedRecord = record;
             ObservedDirty = WasDirty(player.Uid);
         }
+        return ValueTask.CompletedTask;
+    }
+
+    public override ValueTask HandleQuestFinishType(PlayerInstance player, QuestDataExcel quest, FinishWayExcel excel,
+        object? arg) => ValueTask.CompletedTask;
+}
+
+/// <summary>
+/// Test-only observer that counts scene placements: every scene load dispatches the EnterFloor finish
+/// type after it installed a new scene instance.
+/// </summary>
+sealed class SceneLoadCounter : MissionFinishTypeHandler
+{
+    private static object? _last;
+    public static int Loads;
+
+    public static void Reset(object? current)
+    {
+        _last = current;
+        Loads = 0;
+    }
+
+    public override ValueTask HandleMissionFinishType(PlayerInstance player, SubMissionInfo info, object? arg)
+    {
+        if (ReferenceEquals(_last, player.SceneInstance)) return ValueTask.CompletedTask;
+        _last = player.SceneInstance;
+        Loads++;
         return ValueTask.CompletedTask;
     }
 

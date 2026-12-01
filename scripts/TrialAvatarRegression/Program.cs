@@ -289,16 +289,23 @@ async Task<List<(ushort CmdId, byte[] Payload)>> Drain(CaptureTransport transpor
     suppressedRemove.Connection.DisposeConversation();
 }
 
-// 5. Current, ungated contract: 6207 follows the lineup change, not CurStoryLineId. There is no
-//    captured evidence that gates the notify by an active Story Line, so no gate is assumed here.
+// 5. 6207 is the delta of the current line's trial list, so nothing is published while no Story
+//    Line is current. Ordinary trial missions keep using the virtual-lineup notify alone.
 {
     var player = await NewPlayer(910_004);
     player.StoryLineManager!.StoryLineData.CurStoryLineId = 0;
     var capture = AttachCapture(player);
     await player.LineupManager!.AddTrialAvatarToCurTeam(TrialId);
-    Check("6207 is emitted without a configured Story Line (ungated contract)",
-        (await Drain(capture.Transport)).Count(p => p.CmdId == CmdIds.StoryLineTrialAvatarChangeScNotify) == 1);
+    Check("6207 is not emitted on trial join outside a Story Line",
+        (await Drain(capture.Transport)).Count(p => p.CmdId == CmdIds.StoryLineTrialAvatarChangeScNotify) == 0);
     capture.Connection.DisposeConversation();
+
+    var leaveCapture = AttachCapture(player);
+    await player.LineupManager.RemoveTrialAvatarFromCurTeam(TrialId);
+    Check("6207 is not emitted on trial leave outside a Story Line",
+        (await Drain(leaveCapture.Transport))
+        .Count(p => p.CmdId == CmdIds.StoryLineTrialAvatarChangeScNotify) == 0);
+    leaveCapture.Connection.DisposeConversation();
 }
 
 // Literal opcode/field assertions: the constants and the packets must both come from the current

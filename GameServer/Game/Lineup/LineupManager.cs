@@ -579,9 +579,12 @@ public class LineupManager : BasePlayerManager<LineupData>
 
         if (!sendPacket) return;
 
-        // Publish the Story Line mirror for every real trial join. The virtual-lineup notify below is
-        // tied to virtual-lineup state; the story notify must follow the avatar change itself.
-        await Player.SendPacket(new PacketStoryLineTrialAvatarChangeScNotify([trial.SpecialAvatarId], [], true));
+        // The Story Line notify is the delta of the trial list that the Story Line info packets carry
+        // for the current line, so it is only published while a line is current. The virtual-lineup
+        // notify below is tied to virtual-lineup state instead.
+        if (Player.StoryLineManager?.StoryLineData.CurStoryLineId is > 0)
+            await Player.SendPacket(
+                new PacketStoryLineTrialAvatarChangeScNotify([trial.SpecialAvatarId], [], true));
         await Player.SendPacket(new PacketVirtualLineupTrialAvatarChangeScNotify(lineup.PlaneId,
             [trial.SpecialAvatarId], [], true));
         Player.SceneInstance?.SyncLineup();
@@ -688,7 +691,8 @@ public class LineupManager : BasePlayerManager<LineupData>
         MarkDirty();
         if (!sendPacket) return;
 
-        await Player.SendPacket(new PacketStoryLineTrialAvatarChangeScNotify([], [specialAvatarId], false));
+        if (Player.StoryLineManager?.StoryLineData.CurStoryLineId is > 0)
+            await Player.SendPacket(new PacketStoryLineTrialAvatarChangeScNotify([], [specialAvatarId], false));
         if (wasVirtual)
             await Player.SendPacket(new PacketVirtualLineupTrialAvatarChangeScNotify(planeId, [],
                 [specialAvatarId], false));
