@@ -15,6 +15,16 @@ public class PacketFinishCosumeItemMissionScRsp : BasePacket
         SetData(proto);
     }
 
+    public PacketFinishCosumeItemMissionScRsp(uint subMissionId, Retcode retcode)
+        : base(CmdIds.FinishCosumeItemMissionScRsp)
+    {
+        SetData(new FinishCosumeItemMissionScRsp
+        {
+            SubMissionId = subMissionId,
+            Retcode = (uint)retcode
+        });
+    }
+
     public PacketFinishCosumeItemMissionScRsp() : base(CmdIds.FinishCosumeItemMissionScRsp)
     {
         var proto = new FinishCosumeItemMissionScRsp

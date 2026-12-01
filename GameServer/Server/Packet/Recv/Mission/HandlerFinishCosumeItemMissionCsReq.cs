@@ -1,3 +1,4 @@
+using March7thHoney.Enums.Mission;
 using March7thHoney.GameServer.Server.Packet.Send.Mission;
 using March7thHoney.Kcp;
 using March7thHoney.Proto;
@@ -9,10 +10,15 @@ public class HandlerFinishCosumeItemMissionCsReq : Handler<FinishCosumeItemMissi
 {
     protected override async Task OnHandle(Connection connection, PlayerInstance player, FinishCosumeItemMissionCsReq req)
     {
-        var mission = player.MissionManager?.GetSubMissionInfo((int)req.SubMissionId);
-        if (mission == null)
+        var manager = player.MissionManager;
+        var mission = manager?.GetSubMissionInfo((int)req.SubMissionId);
+        // Materials are a completion cost. Validate the running state before touching the inventory,
+        // otherwise a repeated request silently consumes items again and still returns success.
+        if (mission == null || manager == null ||
+            manager.GetSubMissionStatus((int)req.SubMissionId) != MissionPhaseEnum.Accept)
         {
-            await connection.SendPacket(new PacketFinishCosumeItemMissionScRsp());
+            await connection.SendPacket(new PacketFinishCosumeItemMissionScRsp(req.SubMissionId,
+                Retcode.RetMissionNotDoing));
             return;
         }
 
