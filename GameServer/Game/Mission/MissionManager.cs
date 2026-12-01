@@ -535,7 +535,7 @@ public partial class MissionManager(PlayerInstance player) : BasePlayerManager<M
                 true);
 
         if (mainMission.MissionInfo != null)
-            await HandleFinishAction(mainMission.MissionInfo, missionId);
+            await HandleFinishAction(mainMission.MissionInfo, missionId, mainMissionId);
 
         // Get if it should finish main mission
         // get current main mission
@@ -628,36 +628,35 @@ public partial class MissionManager(PlayerInstance player) : BasePlayerManager<M
             await Player.SendPacket(new PacketHeartDialScriptChangeScNotify(HeartDialUnlockStatus.UnlockAll));
     }
 
-    internal int CurrentFinishActionMainMissionId { get; private set; }
-
-    public async ValueTask HandleFinishAction(MissionInfo info, int subMissionId)
+    public async ValueTask HandleFinishAction(MissionInfo info, int subMissionId, int mainMissionId = 0)
     {
         var subMission = info.SubMissionList.Find(x => x.ID == subMissionId);
         if (subMission == null) return;
 
-        var prevMainId = CurrentFinishActionMainMissionId;
-        CurrentFinishActionMainMissionId = info.MainMissionID;
-        try
-        {
-            var actions = subMission.FinishActionList ?? [];
-            foreach (var action in actions)
-                if (action.FinishActionType == FinishActionTypeEnum.SetFloorSavedValue)
-                    await HandleFinishAction(action);
-            foreach (var action in actions)
-                if (action.FinishActionType != FinishActionTypeEnum.SetFloorSavedValue)
-                    await HandleFinishAction(action);
-        }
-        finally
-        {
-            CurrentFinishActionMainMissionId = prevMainId;
-        }
+        // FinishSubMission already resolved the authoritative parent id from GameData. Fall back to the
+        // same source for any caller that has not supplied it; MissionInfo.MainMissionID is only set by
+        // the optional override loader and is zero for normally loaded mission graphs.
+        if (mainMissionId <= 0 && GameData.SubMissionInfoData.TryGetValue(subMissionId, out var subData))
+            mainMissionId = subData.MainMissionId;
+        if (mainMissionId <= 0) mainMissionId = info.MainMissionID;
+
+        // SetFloorSavedValue actions run before the other finish actions, so a teleport in the same list
+        // enters a floor whose saved values are already in place.
+        var actions = subMission.FinishActionList ?? [];
+        foreach (var action in actions)
+            if (action.FinishActionType == FinishActionTypeEnum.SetFloorSavedValue)
+                await HandleFinishAction(action, mainMissionId);
+        foreach (var action in actions)
+            if (action.FinishActionType != FinishActionTypeEnum.SetFloorSavedValue)
+                await HandleFinishAction(action, mainMissionId);
     }
 
-    public async ValueTask HandleFinishAction(FinishActionInfo actionInfo)
+    public async ValueTask HandleFinishAction(FinishActionInfo actionInfo, int mainMissionId = 0)
     {
         ActionHandlers.TryGetValue(actionInfo.FinishActionType, out var handler);
         if (handler != null)
-            await handler.OnHandle(actionInfo.FinishActionPara, actionInfo.FinishActionParaString, Player);
+            await handler.OnHandle(actionInfo.FinishActionPara, actionInfo.FinishActionParaString, Player,
+                mainMissionId);
     }
 
     public async ValueTask HandleMissionReward(int mainMissionId)
@@ -1020,8 +1019,12 @@ public partial class MissionManager(PlayerInstance player) : BasePlayerManager<M
         foreach (var incoming in values)
         {
             var name = incoming.BGDFHBAANLB ?? "";
+            // Key and Index are two disjoint identity namespaces: named records (including those set by
+            // finish actions) must never be matched by an index-only client value with the same Index.
             var index = existing.FindIndex(record =>
-                (name.Length > 0 && record.Key == name) || (name.Length == 0 && record.Index == incoming.Index));
+                name.Length > 0
+                    ? string.Equals(record.Key, name, StringComparison.Ordinal)
+                    : string.IsNullOrEmpty(record.Key) && record.Index == incoming.Index);
             var record = new MissionCustomValueRecord
             {
                 Index = incoming.Index,
@@ -1031,6 +1034,58 @@ public partial class MissionManager(PlayerInstance player) : BasePlayerManager<M
             if (index >= 0) existing[index] = record;
             else existing.Add(record);
         }
+
+        MarkDirty();
+    }
+
+    /// <summary>
+    ///     Sets or increments a named custom value of the main mission that owns the finishing sub-mission.
+    ///     Uses the same per-key upsert and sync path as client-reported custom values.
+    /// </summary>
+    public async ValueTask SetMainMissionCustomValue(int mainMissionId, string key, uint value, bool add)
+    {
+        if (!Enabled || mainMissionId <= 0 || string.IsNullOrEmpty(key)) return;
+
+        // The client update path resolves the slot index from the declared name. Finish actions write the
+        // same named records, so use the declared index as well; otherwise an authored value would reach the
+        // client with index 0 while the main declares a real slot (for example LoadGroup_1 -> 1).
+        GameData.MainMissionData.TryGetValue(mainMissionId, out var mainExcel);
+        var declaredSlots = mainExcel?.MissionInfo?.MissionCustomValueList;
+        var slot = declaredSlots?.Find(x => x.Name == key);
+        var declaredIndex = slot != null && slot.Index >= 0 ? (uint)slot.Index : 0u;
+
+        var records = Data.MainMissionCustomValues.GetOrAdd(mainMissionId, _ => new List<MissionCustomValueRecord>());
+        var index = records.FindIndex(record => string.Equals(record.Key, key, StringComparison.Ordinal));
+        // MaxCustomValuesPerMain bounds undeclared client input. Authored keys must still fit the slots the
+        // main declares: some mains declare more than the generic limit and dropping those writes would
+        // silently break their finish actions.
+        var limit = Math.Max(MaxCustomValuesPerMain, declaredSlots?.Count ?? 0);
+        if (index < 0 && records.Count >= limit) return;
+
+        if (index >= 0)
+        {
+            var record = records[index];
+            // Widen before adding: uint + uint is unchecked and would wrap to 0, which can re-open
+            // custom-value gates that test for small values. Saturate instead of wrapping.
+            var summed = (ulong)record.CustomValue + value;
+            records[index] = new MissionCustomValueRecord
+            {
+                Index = slot != null ? declaredIndex : record.Index,
+                Key = key,
+                CustomValue = add ? (summed > uint.MaxValue ? uint.MaxValue : (uint)summed) : value
+            };
+        }
+        else
+        {
+            records.Add(new MissionCustomValueRecord { Index = declaredIndex, Key = key, CustomValue = value });
+        }
+
+        MarkDirty();
+
+        var sync = new MissionSync();
+        MissionSyncBuilder.AttachCustomValues(sync, mainMissionId, records);
+        MissionSyncBuilder.Finalize(sync);
+        await Player.SendPacket(new PacketPlayerSyncScNotify(sync));
     }
 
     public async ValueTask AddMissionProgress(int missionId, int progress)
