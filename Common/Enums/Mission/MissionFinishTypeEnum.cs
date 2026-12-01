@@ -807,6 +807,9 @@ public enum MissionFinishTypeEnum
     BangbooMaxSimultaneousIdCount = 480507,
     ExpeditionBattlePassStageCnt = 430011,
     DiceyDungeonNodeFinish = 480600,
+    // Not confirmed against a client dump: 480700 follows the 4805xx (Bangboo) / 4806xx (DiceyDungeon) blocks of
+    // the client's MissionFinishType. The server never sends this number; resources are matched by name and only
+    // Resource.bin stores it, so a correction requires regenerating the cache.
     FiveDimFinish = 480700,
     DiceyDungeonLevelFinish = 480601,
     RealityShowBuffNum = 470011,
