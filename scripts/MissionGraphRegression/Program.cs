@@ -82,5 +82,23 @@ var missing = new PropStateExecute
 await levelTask.PropStateExecute(missing, new March7thHoney.Data.Excel.SubMissionData(0));
 Check("an unknown prop leaves the state unchanged", prop.State == PropStateEnum.Closed);
 
+// A PropSetupUITrigger's ButtonCallback is the player's press. The server dispatches it early, at mission
+// accept, so a PropStateExecute inside it must leave the prop for the real interaction.
+prop.State = PropStateEnum.Closed;
+var uiTrigger = new PropSetupUITrigger
+{
+    Type = "RPG.GameCore.PropSetupUITrigger",
+    ButtonCallback = [task]
+};
+levelTask.TriggerInitAct(new LevelInitSequeceConfigInfo { TaskList = [uiTrigger] },
+    new March7thHoney.Data.Excel.SubMissionData(0));
+Check("a ButtonCallback PropStateExecute dispatched at accept leaves the prop state unchanged",
+    prop.State == PropStateEnum.Closed);
+
+levelTask.TriggerInitAct(new LevelInitSequeceConfigInfo { TaskList = [task] },
+    new March7thHoney.Data.Excel.SubMissionData(0));
+Check("a PropStateExecute in the graph's own task list still applies after a button dispatch",
+    prop.State == PropStateEnum.Open);
+
 Console.WriteLine($"Mission graph regression checks: {checks}, failures: {failures.Count}");
 return failures.Count == 0 ? 0 : 1;

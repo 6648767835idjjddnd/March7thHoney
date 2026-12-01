@@ -628,6 +628,12 @@ public class LevelTask(PlayerInstance player)
     public async ValueTask<object?> PropStateExecute(TaskConfigInfo act, SubMissionData subMission,
         GroupInfo? group = null)
     {
+        // Inside a button callback this is the result of the player's press. The callback is dispatched
+        // early, at accept, so applying the state here would open and persist the prop before any
+        // interaction: a PropState finish check could then complete the sub without the press, and the
+        // real press would no longer find the prop in its source state.
+        if (ClientArmedDispatch.Value) return null;
+
         if (act is PropStateExecute propStateExecute)
         {
             // handle targetType
