@@ -222,6 +222,34 @@ t2.TriggerInitAct(new LevelInitSequeceConfigInfo
 }, Sub(6));
 Check("GENDER_NONE takes the failed branch", s2.RemoteControlledNpcId == 17002);
 
+// A Resource.bin written before ByHeroGender had a typed model stores the predicate as the unknown fallback
+// and keeps its Type string. The handler is found by that string but cannot read the gender, so neither
+// branch may run, as for any predicate without a handler.
+var staleCachePredicate = MemoryPackSerializer.Deserialize<PredicateConfigInfo>(
+    MemoryPackSerializer.Serialize<PredicateConfigInfo>(
+        new UnknownPredicateConfigInfo { Type = "RPG.GameCore.ByHeroGender" }));
+Check("a stale-cache ByHeroGender entry stays an unknown predicate with its Type",
+    staleCachePredicate is UnknownPredicateConfigInfo { Type: "RPG.GameCore.ByHeroGender" });
+foreach (var gender in new[] { Gender.Man, Gender.Woman })
+{
+    s2.ClearRemoteControl();
+    p2.Data.CurrentGender = gender;
+    t2.TriggerInitAct(new LevelInitSequeceConfigInfo
+    {
+        TaskList =
+        [
+            new PredicateTaskList
+            {
+                Type = "RPG.GameCore.PredicateTaskList",
+                Predicate = staleCachePredicate!,
+                SuccessTaskList = [Rc(17003)],
+                FailedTaskList = [Rc(17004)]
+            }
+        ]
+    }, Sub(7));
+    Check($"a stale-cache ByHeroGender entry runs neither branch ({gender})", s2.RemoteControlledNpcId == 0);
+}
+
 var invalidGenderRejected = false;
 try
 {

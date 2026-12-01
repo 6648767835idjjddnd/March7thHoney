@@ -247,6 +247,11 @@ public class LevelTask(PlayerInstance player)
             var method = GetOrCreateExecuteTask(methodName);
             if (method == null) return null;
 
+            // A cache written before a predicate got its typed model keeps the entry as the unknown
+            // fallback with the original Type string. Its handler cannot read the fields it needs, so the
+            // entry is treated like a predicate without a handler: neither branch runs.
+            if (predicateTaskList.Predicate is UnknownPredicateConfigInfo) return null;
+
             var resp = await method(predicateTaskList.Predicate, subMission, group);
             if (resp is true)
                 foreach (var task in predicateTaskList.SuccessTaskList)
