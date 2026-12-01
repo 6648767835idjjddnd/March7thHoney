@@ -1419,6 +1419,13 @@ public partial class MissionManager(PlayerInstance player) : BasePlayerManager<M
         await EnsureRunningFiveDimEntryPropsOpen();
     }
 
+    /// <summary>
+    ///     Opens the entry pipes of the FiveDim (LittleGame) groups that a running sub-mission of the current floor
+    ///     points at. The level graphs that open them are missing from the client export. Observed on a 4.7.0 client
+    ///     for 20571001 G134 / G135 (105470106, 105470206) and 20572001 G9 (105470618); only FiveDimFinish
+    ///     sub-missions and FloorSavedValue sub-missions backed by an LG_ group property select a group, so an
+    ///     ordinary GroupPropertyValue objective does not open props.
+    /// </summary>
     public async ValueTask EnsureRunningFiveDimEntryPropsOpen()
     {
         if (!Enabled) return;
@@ -1430,7 +1437,7 @@ public partial class MissionManager(PlayerInstance player) : BasePlayerManager<M
         {
             if (info.LevelFloorID != 0 && info.LevelFloorID != scene.FloorId) continue;
 
-            if (MissionHandlerGroupPropertyValue.MatchesMission(info) && info.ParamInt1 > 0)
+            if (MissionHandlerGroupPropertyValue.IsFiveDimMission(info) && info.ParamInt1 > 0)
             {
                 targetGroupIds.Add(info.ParamInt1);
             }
