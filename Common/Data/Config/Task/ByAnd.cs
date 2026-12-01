@@ -12,7 +12,8 @@ public partial class ByAnd : PredicateConfigInfo
     {
         var info = new ByAnd
         {
-            Type = obj[nameof(Type)]!.ToObject<string>()!
+            Type = obj[nameof(Type)]!.ToObject<string>()!,
+            Inverse = obj[nameof(Inverse)]?.ToObject<bool>() ?? false
         };
 
         foreach (var item in

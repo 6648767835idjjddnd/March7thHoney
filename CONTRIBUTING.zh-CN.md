@@ -69,6 +69,7 @@ python3 scripts/check-docs.py
 | 任务重接受生命周期 | `dotnet run --project scripts/ReacceptRegression/ReacceptRegression.csproj -c Release` |
 | 远程控制图谱与性别判定 | `dotnet run --project scripts/RemoteControlRegression/RemoteControlRegression.csproj -c Release` |
 | 任务关卡图谱 | `dotnet run --project scripts/MissionGraphRegression/MissionGraphRegression.csproj -c Release` |
+| 任务谓词 | `dotnet run --project scripts/PredicateRegression/PredicateRegression.csproj -c Release` |
 | 协议构建 | `python3 scripts/test-proto-generation.py` |
 
 需要资源缓存（`Config/Resource.bin`）：
