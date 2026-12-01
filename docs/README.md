@@ -48,3 +48,4 @@ The project overview is the [README](../README.md), also available in
 - [Inventory cost regression](testing/inventory-regression.md)
 - [Raw resource regression](testing/resource-regression.md)
 - [Mission unlock regression](testing/unlock-regression.md)
+- [Mission re-accept regression](testing/reaccept-regression.md)

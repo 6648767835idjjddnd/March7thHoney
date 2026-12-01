@@ -66,6 +66,7 @@ python3 scripts/check-docs.py
 | 源生成器 | `dotnet run --project scripts/SourceGenRegression/SourceGenRegression.csproj -c Release` |
 | 背包消耗、商店、合成 | `dotnet run --project scripts/InventoryRegression/InventoryRegression.csproj -c Release` |
 | 任务解锁条件 | `dotnet run --project scripts/UnlockRegression/UnlockRegression.csproj -c Release` |
+| 任务重接受生命周期 | `dotnet run --project scripts/ReacceptRegression/ReacceptRegression.csproj -c Release` |
 | 协议构建 | `python3 scripts/test-proto-generation.py` |
 
 需要资源缓存（`Config/Resource.bin`）：
