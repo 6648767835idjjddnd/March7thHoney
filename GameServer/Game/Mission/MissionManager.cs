@@ -191,6 +191,9 @@ public partial class MissionManager(PlayerInstance player) : BasePlayerManager<M
         }
 
         Data.SetMainMissionStatus(missionId, MissionPhaseEnum.None); // reset
+        // The custom values belong to the run that just ended. Keeping them would make an AddCustomValue
+        // finish action of the new run count on top of the old total.
+        if (Data.MainMissionCustomValues.TryRemove(missionId, out _)) MarkDirty();
         MissionSyncBuilder.NoteRemovedMain(sync, missionId);
         MissionSyncBuilder.Finalize(sync);
         await Player.SendPacket(new PacketPlayerSyncScNotify(sync));
@@ -568,7 +571,7 @@ public partial class MissionManager(PlayerInstance player) : BasePlayerManager<M
                 true);
 
         if (mainMission.MissionInfo != null)
-            await HandleFinishAction(mainMission.MissionInfo, missionId);
+            await HandleFinishAction(mainMission.MissionInfo, missionId, mainMissionId);
 
         // Get if it should finish main mission
         // get current main mission
@@ -661,19 +664,35 @@ public partial class MissionManager(PlayerInstance player) : BasePlayerManager<M
             await Player.SendPacket(new PacketHeartDialScriptChangeScNotify(HeartDialUnlockStatus.UnlockAll));
     }
 
-    public async ValueTask HandleFinishAction(MissionInfo info, int subMissionId)
+    public async ValueTask HandleFinishAction(MissionInfo info, int subMissionId, int mainMissionId = 0)
     {
         var subMission = info.SubMissionList.Find(x => x.ID == subMissionId);
         if (subMission == null) return;
 
-        foreach (var action in subMission.FinishActionList ?? []) await HandleFinishAction(action);
+        // FinishSubMission already resolved the authoritative parent id from GameData. Fall back to the
+        // same source for any caller that has not supplied it; MissionInfo.MainMissionID is only set by
+        // the optional override loader and is zero for normally loaded mission graphs.
+        if (mainMissionId <= 0 && GameData.SubMissionInfoData.TryGetValue(subMissionId, out var subData))
+            mainMissionId = subData.MainMissionId;
+        if (mainMissionId <= 0) mainMissionId = info.MainMissionID;
+
+        // SetFloorSavedValue actions run before the other finish actions, so a teleport in the same list
+        // enters a floor whose saved values are already in place.
+        var actions = subMission.FinishActionList ?? [];
+        foreach (var action in actions)
+            if (action.FinishActionType == FinishActionTypeEnum.SetFloorSavedValue)
+                await HandleFinishAction(action, mainMissionId);
+        foreach (var action in actions)
+            if (action.FinishActionType != FinishActionTypeEnum.SetFloorSavedValue)
+                await HandleFinishAction(action, mainMissionId);
     }
 
-    public async ValueTask HandleFinishAction(FinishActionInfo actionInfo)
+    public async ValueTask HandleFinishAction(FinishActionInfo actionInfo, int mainMissionId = 0)
     {
         ActionHandlers.TryGetValue(actionInfo.FinishActionType, out var handler);
         if (handler != null)
-            await handler.OnHandle(actionInfo.FinishActionPara, actionInfo.FinishActionParaString, Player);
+            await handler.OnHandle(actionInfo.FinishActionPara, actionInfo.FinishActionParaString, Player,
+                mainMissionId);
     }
 
     public async ValueTask HandleMissionReward(int mainMissionId)
@@ -939,6 +958,27 @@ public partial class MissionManager(PlayerInstance player) : BasePlayerManager<M
     {
         var mainMissionId = mainMission.MainMissionID;
         var sync = new MissionSync();
+        await AcceptCustomValueGatedSubs(mainMission, values, indexed, sync);
+
+        if (values.Count > 0)
+        {
+            UpsertCustomValues(mainMissionId, values);
+            MissionSyncBuilder.AttachCustomValues(sync, mainMissionId, Data.MainMissionCustomValues[mainMissionId]);
+        }
+
+        RefreshSubMissionSync(sync);
+        if (sync.MissionList.Count > 0 || sync.NLPKLNDCMOC.Count > 0)
+            await Player.SendPacket(new PacketPlayerSyncScNotify(sync));
+    }
+
+    /// <summary>
+    ///     Accepts the main's CustomValue-gated subs that <paramref name="values" /> satisfy and merges
+    ///     their accept records into <paramref name="sync" />. Shared by client reports and by the
+    ///     SetCustomValue/AddCustomValue finish actions, which open the same gates.
+    /// </summary>
+    private async ValueTask AcceptCustomValueGatedSubs(MainMissionExcel mainMission,
+        List<MissionCustomValue> values, bool indexed, MissionSync sync)
+    {
         foreach (var mission in mainMission.MissionInfo?.SubMissionList ?? [])
             if (mission.TakeType == SubMissionTakeTypeEnum.CustomValue &&
                 GetSubMissionStatus(mission.ID) == MissionPhaseEnum.None)
@@ -992,16 +1032,6 @@ public partial class MissionManager(PlayerInstance player) : BasePlayerManager<M
                 if (!accept) continue;
                 MissionSyncBuilder.Merge(sync, await AcceptSubMission(mission.ID, false));
             }
-
-        if (values.Count > 0)
-        {
-            UpsertCustomValues(mainMissionId, values);
-            MissionSyncBuilder.AttachCustomValues(sync, mainMissionId, Data.MainMissionCustomValues[mainMissionId]);
-        }
-
-        RefreshSubMissionSync(sync);
-        if (sync.MissionList.Count > 0 || sync.NLPKLNDCMOC.Count > 0)
-            await Player.SendPacket(new PacketPlayerSyncScNotify(sync));
     }
 
     /// <summary>
@@ -1033,11 +1063,25 @@ public partial class MissionManager(PlayerInstance player) : BasePlayerManager<M
             Data.MainMissionCustomValues[mainMissionId] = existing;
         }
 
+        GameData.MainMissionData.TryGetValue(mainMissionId, out var mainExcel);
+        var declaredSlots = mainExcel?.MissionInfo?.MissionCustomValueList;
+
         foreach (var incoming in values)
         {
             var name = incoming.BGDFHBAANLB ?? "";
+            // A slot the main declares has both an index and a name, and the client addresses it either
+            // way (FinishTalkMission by index, UpdateMainMissionCustomValue by name). An index-only report
+            // of a declared slot is stored under the declared name so the slot keeps a single record.
+            if (name.Length == 0)
+                name = declaredSlots?.Find(x => x.Index == (int)incoming.Index && !string.IsNullOrEmpty(x.Name))
+                    ?.Name ?? "";
+            // Outside declared slots Key and Index are two disjoint identity namespaces: undeclared named
+            // records (including those set by finish actions) all carry Index 0 and must never be matched
+            // by an index-only client value with the same Index.
             var index = existing.FindIndex(record =>
-                (name.Length > 0 && record.Key == name) || (name.Length == 0 && record.Index == incoming.Index));
+                name.Length > 0
+                    ? string.Equals(record.Key, name, StringComparison.Ordinal)
+                    : string.IsNullOrEmpty(record.Key) && record.Index == incoming.Index);
             var record = new MissionCustomValueRecord
             {
                 Index = incoming.Index,
@@ -1047,6 +1091,76 @@ public partial class MissionManager(PlayerInstance player) : BasePlayerManager<M
             if (index >= 0) existing[index] = record;
             else existing.Add(record);
         }
+
+        MarkDirty();
+    }
+
+    /// <summary>
+    ///     Sets or increments a named custom value of the main mission that owns the finishing sub-mission.
+    ///     Uses the same per-key upsert and sync path as client-reported custom values, and opens the
+    ///     CustomValue-gated subs of a running main the same way a client report of that value does.
+    /// </summary>
+    public async ValueTask SetMainMissionCustomValue(int mainMissionId, string key, uint value, bool add)
+    {
+        if (!Enabled || mainMissionId <= 0 || string.IsNullOrEmpty(key)) return;
+
+        // The client update path resolves the slot index from the declared name. Finish actions write the
+        // same named records, so use the declared index as well; otherwise an authored value would reach the
+        // client with index 0 while the main declares a real slot (for example LoadGroup_1 -> 1).
+        GameData.MainMissionData.TryGetValue(mainMissionId, out var mainExcel);
+        var declaredSlots = mainExcel?.MissionInfo?.MissionCustomValueList;
+        var slot = declaredSlots?.Find(x => x.Name == key);
+        var declaredIndex = slot != null && slot.Index >= 0 ? (uint)slot.Index : 0u;
+
+        var records = Data.MainMissionCustomValues.GetOrAdd(mainMissionId, _ => new List<MissionCustomValueRecord>());
+        var index = records.FindIndex(record => string.Equals(record.Key, key, StringComparison.Ordinal));
+        // MaxCustomValuesPerMain bounds undeclared client input. Authored keys must still fit the slots the
+        // main declares: some mains declare more than the generic limit and dropping those writes would
+        // silently break their finish actions.
+        var limit = Math.Max(MaxCustomValuesPerMain, declaredSlots?.Count ?? 0);
+        if (index < 0 && records.Count >= limit) return;
+
+        MissionCustomValueRecord written;
+        if (index >= 0)
+        {
+            var record = records[index];
+            // Widen before adding: uint + uint is unchecked and would wrap to 0, which can re-open
+            // custom-value gates that test for small values. Saturate instead of wrapping.
+            var summed = (ulong)record.CustomValue + value;
+            written = new MissionCustomValueRecord
+            {
+                Index = slot != null ? declaredIndex : record.Index,
+                Key = key,
+                CustomValue = add ? (summed > uint.MaxValue ? uint.MaxValue : (uint)summed) : value
+            };
+            records[index] = written;
+        }
+        else
+        {
+            written = new MissionCustomValueRecord { Index = declaredIndex, Key = key, CustomValue = value };
+            records.Add(written);
+        }
+
+        MarkDirty();
+
+        var sync = new MissionSync();
+        // A sub whose take condition waits for this value has no other trigger: the client does not report
+        // a value the server authored. Gates see the stored result, so an add is tested after the sum. The
+        // record is already written above, outside the client-report cap, and only gates are evaluated here.
+        if (mainExcel != null && GetMainMissionStatus(mainMissionId) == MissionPhaseEnum.Accept)
+        {
+            var reported = new MissionCustomValue
+            {
+                Index = written.Index,
+                CustomValue = written.CustomValue,
+                BGDFHBAANLB = key
+            };
+            await AcceptCustomValueGatedSubs(mainExcel, [reported], slot != null, sync);
+        }
+
+        MissionSyncBuilder.AttachCustomValues(sync, mainMissionId, records);
+        RefreshSubMissionSync(sync);
+        await Player.SendPacket(new PacketPlayerSyncScNotify(sync));
     }
 
     public async ValueTask AddMissionProgress(int missionId, int progress)
@@ -1563,6 +1677,14 @@ public partial class MissionManager(PlayerInstance player) : BasePlayerManager<M
                 missionInfo.FinishedMainMissionIdList.Add((uint)mainId);
             else
                 missionInfo.UnfinishedMainMissionIdList.Add((uint)mainId);
+
+        foreach (var mainId in mainIds.Union(Data.RunningMainMissionIds))
+            if (Data.MainMissionCustomValues.TryGetValue(mainId, out var records) && records.Count > 0)
+                missionInfo.JLMGBADJBKN.Add(new MainMissionCustomValue
+                {
+                    MainMissionId = (uint)mainId,
+                    CustomValueList = MissionSyncBuilder.BuildCustomValueList(records)
+                });
 
         // Report activities on this floor as unfinished so map icons and entrance NPCs stay active.
         // This changes the scene snapshot, not mission state.

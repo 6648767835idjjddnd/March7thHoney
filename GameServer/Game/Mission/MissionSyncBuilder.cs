@@ -45,16 +45,21 @@ public static class MissionSyncBuilder
         if (mainId > 0) sync.DEPBONHELFD.Add((uint)mainId);
     }
 
-    public static void AttachCustomValues(MissionSync sync, int mainId, IReadOnlyList<MissionCustomValueRecord> records)
+    public static ONHKODAFEMH BuildCustomValueList(IReadOnlyList<MissionCustomValueRecord> records)
     {
-        if (mainId <= 0 || records.Count == 0) return;
         var list = new ONHKODAFEMH();
         foreach (var record in records)
             list.CustomValueList.Add(ToProto(record));
+        return list;
+    }
+
+    public static void AttachCustomValues(MissionSync sync, int mainId, IReadOnlyList<MissionCustomValueRecord> records)
+    {
+        if (mainId <= 0 || records.Count == 0) return;
         ReplaceCustomValueRecord(sync, new MJBANFPPEFH
         {
             Id = (uint)mainId,
-            CustomValueList = list
+            CustomValueList = BuildCustomValueList(records)
         });
     }
 
@@ -63,6 +68,24 @@ public static class MissionSyncBuilder
         if (records == null) return;
         foreach (var record in records)
             proto.CustomValueList.Add(ToProto(record));
+    }
+
+    /// <summary>
+    ///     Fills the GetMissionStatusScRsp custom-value field from stored records. The field uses the
+    ///     MainMissionCustomValue wrapper (main id + ONHKODAFEMH), unlike MainMission.custom_value_list.
+    /// </summary>
+    public static void FillMainMissionMcvList(ICollection<MainMissionCustomValue> target, int mainId,
+        IReadOnlyList<MissionCustomValueRecord>? records)
+    {
+        if (mainId <= 0 || records == null || records.Count == 0) return;
+        // A request may repeat a main id. The response must carry one wrapper per main, matching the
+        // per-main replacement rule used by AttachCustomValues for pushes.
+        if (target.Any(value => value.MainMissionId == (uint)mainId)) return;
+        target.Add(new MainMissionCustomValue
+        {
+            MainMissionId = (uint)mainId,
+            CustomValueList = BuildCustomValueList(records)
+        });
     }
 
     /// <summary>

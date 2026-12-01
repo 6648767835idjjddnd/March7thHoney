@@ -459,6 +459,76 @@ internal static class MainFixRegression
                 mm.GetSubMissionStatus(105470535) == MissionPhaseEnum.Finish);
             raidPlayer.Connection = null;
         }
+        check("TeleportRotatableRegion mission finish action handler is registered",
+            MissionManager.ActionHandlers.ContainsKey(FinishActionTypeEnum.TeleportRotatableRegion));
+        check("SetCustomValue mission finish action handler is registered",
+            MissionManager.ActionHandlers.ContainsKey(FinishActionTypeEnum.SetCustomValue));
+        var tpEntry = GameData.MapEntranceData.ContainsKey(2056101) ? 2056101 : PlayerInstance.DefaultSpawnEntryId;
+        var tpGroup = tpEntry == 2056101 ? 360 : 0;
+        var tpAnchor = tpEntry == 2056101 ? 1 : 0;
+        await MissionManager.ActionHandlers[FinishActionTypeEnum.TeleportRotatableRegion]
+            .OnHandle([tpEntry, tpGroup, tpAnchor, 0, 0], [], player);
+        check("TeleportRotatableRegion moves player to target entrance", player.Data.EntryId == tpEntry);
+        if (GameData.MainMissionData.TryGetValue(1054707, out var m1054707) && m1054707.MissionInfo != null)
+        {
+            player.MissionManager!.Data.EnableMissionOverride = true;
+            player.MissionManager.Data.SetMainMissionStatus(1054707, MissionPhaseEnum.Accept);
+            await player.MissionManager.HandleFinishAction(m1054707.MissionInfo, 105470711);
+            check("SetCustomValue finish action stores MCV_BallCheckpoint=1 on main 1054707",
+                player.MissionManager.Data.MainMissionCustomValues.TryGetValue(1054707, out var cvList) &&
+                cvList.Any(x => x.Key == "MCV_BallCheckpoint" && x.CustomValue == 1));
+        }
+        if (GameData.SubMissionInfoData.ContainsKey(105470503))
+        {
+            player.MissionManager!.Data.EnableMissionOverride = true;
+            player.MissionManager.Data.SetMainMissionStatus(1054705, MissionPhaseEnum.Accept);
+            player.MissionManager.Data.SetSubMissionStatus(105470503, MissionPhaseEnum.Accept);
+            await player.MessageManager!.FinishPerformSection(1508701);
+            check("FinishPerformSection completes standalone IsPerformMessage sub-mission 105470503 (1508701)",
+                player.MissionManager.GetSubMissionStatus(105470503) == MissionPhaseEnum.Finish);
+            var performItem = GameData.MessageSectionConfigData.TryGetValue(1508701, out var performConfig)
+                ? performConfig.StartMessageItemIDList.FirstOrDefault()
+                : 0;
+            if (performItem > 0)
+            {
+                await player.MessageManager.FinishPerformSection(1508701, [performItem, performItem]);
+                await player.MessageManager.FinishPerformSection(1508701, [performItem]);
+                check("a resent FinishPerformSection does not repeat the confirmed history",
+                    player.MessageManager.GetMessageSectionData(1508701)?.ConfirmedItemIds
+                        .Count(id => id == performItem) == 1);
+            }
+        }
+        var idleSection = GameData.MessageSectionConfigData.Values.FirstOrDefault(section =>
+            !section.IsPerformMessage && player.MessageManager!.GetMessageSectionData(section.ID) == null);
+        if (idleSection != null)
+        {
+            await player.MessageManager!.FinishPerformSection(idleSection.ID);
+            await player.MessageManager.FinishPerformSection(999999999);
+            check("FinishPerformSection does not fabricate an ordinary or unknown section",
+                player.MessageManager.GetMessageSectionData(idleSection.ID) == null &&
+                player.MessageManager.GetMessageSectionData(999999999) == null);
+        }
+        if (GameData.SubMissionInfoData.ContainsKey(105470507))
+        {
+            player.MissionManager!.Data.EnableMissionOverride = true;
+            player.MissionManager.Data.SetMainMissionStatus(1054705, MissionPhaseEnum.Accept);
+            player.MissionManager.Data.SetSubMissionStatus(105470507, MissionPhaseEnum.Accept);
+            var talkReq = new FinishTalkMissionCsReq { TalkStr = "Mission_105470507", SubMissionId = 0 };
+            talkReq.CustomValueList.Add(new MissionCustomValue { Index = 1, BGDFHBAANLB = "FareWellChoice", CustomValue = 1 });
+            await new March7thHoney.GameServer.Server.Packet.Recv.Mission.HandlerFinishTalkMissionCsReq()
+                .OnHandle(connection, [], talkReq.ToByteArray());
+            var statusReq = new GetMissionStatusCsReq();
+            statusReq.MainMissionIdList.Add(1054705);
+            var statusRsp = GetMissionStatusScRsp.Parser.ParseFrom(
+                new March7thHoney.GameServer.Server.Packet.Send.Mission.PacketGetMissionStatusScRsp(statusReq, player).Data);
+            var sceneMission = player.MissionManager.BuildSceneMissionInfo(
+                player.SceneInstance?.FloorInfo, player.SceneInstance?.FloorId ?? 0);
+            check("FinishTalkMissionCsReq(SubMissionId=0) stores CustomValueList and GetMissionStatus/SceneMissionInfo ship it",
+                player.MissionManager.GetSubMissionStatus(105470507) == MissionPhaseEnum.Finish &&
+                statusRsp.MainMissionMcvList.Any(m => m.MainMissionId == 1054705 &&
+                    m.CustomValueList.CustomValueList.Any(v => v.BGDFHBAANLB == "FareWellChoice" && v.CustomValue == 1)) &&
+                sceneMission.JLMGBADJBKN.Any(m => m.MainMissionId == 1054705));
+        }
         player.Connection = null;
 
         await HeadFrameDisplay(scratch, peer, check, capture);
