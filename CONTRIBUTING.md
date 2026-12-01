@@ -77,6 +77,7 @@ Without game resources (all run by `scripts/verify-security.py`):
 | Mission unlock conditions | `dotnet run --project scripts/UnlockRegression/UnlockRegression.csproj -c Release` |
 | Mission re-accept lifecycle | `dotnet run --project scripts/ReacceptRegression/ReacceptRegression.csproj -c Release` |
 | Remote control graphs and gender predicates | `dotnet run --project scripts/RemoteControlRegression/RemoteControlRegression.csproj -c Release` |
+| Mission level graph tasks | `dotnet run --project scripts/MissionGraphRegression/MissionGraphRegression.csproj -c Release` |
 | Protocol build | `python3 scripts/test-proto-generation.py` |
 
 With a resource cache (`Config/Resource.bin`):
