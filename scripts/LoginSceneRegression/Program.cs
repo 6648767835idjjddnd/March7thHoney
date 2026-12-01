@@ -3139,6 +3139,21 @@ using (var clientPeer = new KcpConversation(endpoint, inbound, options))
     }
 
     var rogueInst = roguePlayer.RogueManager.RogueInstance!;
+    // The portal-open path is gated on a cleared room. Keep the monsters in the scene (the battle case below
+    // still needs them) but mark them defeated, as a real battle win would, before injecting the draft.
+    foreach (var monster in rogueRoomScene.Entities.Values.OfType<EntityMonster>())
+        typeof(EntityMonster).GetProperty(nameof(EntityMonster.IsAlive),
+            BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)!.SetValue(monster, false);
+    // The run-start Trailblaze offer still takes priority over any buff draft. Answer its fragment branch
+    // through the real handler so the later draft is the pending action the server reports.
+    if (rogueInst.BonusOffer.Count > 0)
+    {
+        var fragmentOfferId = rogueInst.BonusOffer.FirstOrDefault(id => id is 1 or 4);
+        if (fragmentOfferId > 0)
+            await SentFrames(() => new HandlerHandleRogueCommonPendingActionCsReq().OnHandle(rogueConnection, [],
+                new OFEDNNJIJFL { ILHBOODLNOH = new CIBMBDDOGBH { OOMKNHFIGAF = (uint)fragmentOfferId } }
+                    .ToByteArray()));
+    }
     // Any level-1 blessing rows: the draft mechanics, not the pool contents, are under test here.
     var draftPool = GameData.RogueBuffData.Values.Where(buff => buff.MazeBuffLevel == 1).Take(5).ToList();
     rogueInst.BuffSelect = RogueBuffSelectMenu.Create(rogueInst, draftPool);
@@ -3192,7 +3207,7 @@ using (var clientPeer = new KcpConversation(endpoint, inbound, options))
                 .SequenceEqual(draftedBuffs.Select(buff => buff.MazeBuffID)) == true));
     var draftedPick = draftedBuffs.FirstOrDefault();
     Check("drafted classic blessing can be picked into the run",
-        draftedPick != null && roguePlayer.RogueManager.SelectBuff(draftedPick.MazeBuffID) == Retcode.RetSucc &&
+        draftedPick != null && await roguePlayer.RogueManager.SelectBuff(draftedPick.MazeBuffID) == Retcode.RetSucc &&
         rogueInst.Buffs.TryGetValue(draftedPick.MazeBuffID, out var ownedPick) &&
         ownedPick.Level == draftedPick.MazeBuffLevel);
     rogueInst.BuffSelect = null;
@@ -3246,6 +3261,110 @@ using (var clientPeer = new KcpConversation(endpoint, inbound, options))
     Check("the client's own talk string still finishes the gate",
         talkPlayer.MissionManager.GetSubMissionStatus(TalkGateSub) == MissionPhaseEnum.Finish);
     talkPlayer.Connection = null;
+
+    async Task<UpdateTrackMainMissionScRsp[]> TrackResponses(Func<Task> action)
+    {
+        var frames = await SentFrames(action);
+        return frames.Where(frame => frame.Id == CmdIds.UpdateTrackMainMissionScRsp)
+            .Select(frame => UpdateTrackMainMissionScRsp.Parser.ParseFrom(frame.Body)).ToArray();
+    }
+
+    // A forced re-accept changes the tracked objective server-side, so the client must be told on the
+    // tracker response: storing the id alone leaves the navigator on the previous mission until the
+    // client happens to re-pull mission data.
+    var trackPlayer = new PlayerInstance(71001);
+    await trackPlayer.InitializeAsync();
+    trackPlayer.MissionManager!.Data.EnableMissionOverride = true;
+    var trackMains = GameData.MainMissionData.Values
+        .Where(x => x.MainMissionID > 0 && x.MissionInfo?.StartSubMissionList.Count > 0 &&
+                    trackPlayer.B51RacingManager?.IsCompletedMainMission(x.MainMissionID) != true)
+        .OrderBy(x => x.MainMissionID).Take(2).Select(x => x.MainMissionID).ToArray();
+    async Task<UpdateTrackMainMissionScRsp[]> ReacceptPushesTrack(int prev, int next)
+    {
+        trackPlayer.MissionManager!.Data.TrackingMainMissionId = prev;
+        trackPlayer.Connection = new ProbeConnection(serverPeer) { Player = trackPlayer };
+        var responses = await TrackResponses(async () => await trackPlayer.MissionManager!.ReAcceptMainMission(next));
+        trackPlayer.Connection = null;
+        return responses;
+    }
+    var reacceptResponses = trackMains.Length == 2 ? await ReacceptPushesTrack(trackMains[0], trackMains[1]) : [];
+    Check("forced re-accept pushes the tracked mission id and persists the new value",
+        reacceptResponses.Length == 1 && reacceptResponses[0].PrevTrackMissionId == (uint)trackMains[0] &&
+        reacceptResponses[0].TrackMissionId == (uint)trackMains[1] &&
+        trackPlayer.MissionManager.Data.TrackingMainMissionId == trackMains[1]);
+    var repeatedResponses = trackMains.Length == 2 ? await ReacceptPushesTrack(trackMains[1], trackMains[1]) : [];
+    Check("a repeated re-accept re-asserts the track id even when the stored value already matches",
+        repeatedResponses.Length == 1 && repeatedResponses[0].PrevTrackMissionId == (uint)trackMains[1] &&
+        repeatedResponses[0].TrackMissionId == (uint)trackMains[1] &&
+        trackPlayer.MissionManager.Data.TrackingMainMissionId == trackMains[1]);
+
+    // Rollback is another server-authoritative track change: exactly one response, with the restored
+    // predecessor as the new tracked mission.
+    var rollbackPlayer = new PlayerInstance(71002);
+    await rollbackPlayer.InitializeAsync();
+    rollbackPlayer.MissionManager!.Data.EnableMissionOverride = true;
+    var rollbackData = rollbackPlayer.MissionManager.Data;
+    var rollbackPair = GameData.MainMissionData.Values
+        .Where(x => x.Type == MainMissionTypeEnum.Main && x.MainMissionID > 0 &&
+                    rollbackPlayer.MissionManager.StoryPredecessor(x.MainMissionID) > 0)
+        .OrderBy(x => x.MainMissionID)
+        .Select(x => (Anchor: x.MainMissionID, Predecessor: rollbackPlayer.MissionManager.StoryPredecessor(x.MainMissionID)))
+        .FirstOrDefault();
+    UpdateTrackMainMissionScRsp[] rollbackResponses = [];
+    if (rollbackPair.Predecessor > 0 && rollbackPair.Predecessor != rollbackPair.Anchor)
+    {
+        rollbackData.SetMainMissionStatus(rollbackPair.Anchor, MissionPhaseEnum.Accept);
+        rollbackData.TrackingMainMissionId = rollbackPair.Anchor;
+        rollbackPlayer.Connection = new ProbeConnection(serverPeer) { Player = rollbackPlayer };
+        rollbackResponses = await TrackResponses(async () => await rollbackPlayer.MissionManager.RollbackStory());
+        rollbackPlayer.Connection = null;
+    }
+    Check("story rollback pushes one tracker response and persists the predecessor as the tracked mission",
+        rollbackPair.Predecessor > 0 && rollbackPair.Predecessor != rollbackPair.Anchor &&
+        rollbackResponses.Length == 1 && rollbackResponses[0].PrevTrackMissionId == (uint)rollbackPair.Anchor &&
+        rollbackResponses[0].TrackMissionId == (uint)rollbackPair.Predecessor &&
+        rollbackData.TrackingMainMissionId == rollbackPair.Predecessor);
+
+    // The skipped-tutorial repair runs at login with sendPacket: false, so it persists the restored track
+    // without emitting an unsolicited response while the client is still loading mission data.
+    var tutorialTrackPlayer = new PlayerInstance(71003);
+    await tutorialTrackPlayer.InitializeAsync();
+    tutorialTrackPlayer.MissionManager!.Data.EnableMissionOverride = true;
+    tutorialTrackPlayer.MissionManager.Data.SetSubMissionStatus(100040129, MissionPhaseEnum.Accept);
+    foreach (var id in new[] { 4030001, 4030002 })
+    {
+        tutorialTrackPlayer.MissionManager.Data.SetMainMissionStatus(id, MissionPhaseEnum.Finish);
+        foreach (var subId in GameData.MainMissionData[id].SubMissionIds)
+            tutorialTrackPlayer.MissionManager.Data.SetSubMissionStatus(subId, MissionPhaseEnum.Finish);
+    }
+    var tutorialRepairResult = false;
+    tutorialTrackPlayer.Connection = new ProbeConnection(serverPeer) { Player = tutorialTrackPlayer };
+    var tutorialRepairResponses = await TrackResponses(async () =>
+    {
+        tutorialRepairResult = await tutorialTrackPlayer.MissionManager.RepairSkippedRogueTutorials();
+    });
+    tutorialTrackPlayer.Connection = null;
+    Check("login-time tutorial repair persists the restored track without an unsolicited response",
+        tutorialRepairResult && tutorialTrackPlayer.MissionManager.Data.TrackingMainMissionId == 4030001 &&
+        tutorialRepairResponses.Length == 0);
+
+    // /mission start used to write TrackingMainMissionId directly after ReAcceptMainMission; with the
+    // helper now doing that inside the re-accept, the command must yield exactly one response, not two.
+    var commandTrackPlayer = new PlayerInstance(71004);
+    await commandTrackPlayer.InitializeAsync();
+    commandTrackPlayer.MissionManager!.Data.EnableMissionOverride = true;
+    var startId = trackMains.Length > 0 ? trackMains[0] : 0;
+    var startTarget = new ProbeConnection(serverPeer) { Player = commandTrackPlayer };
+    var startSender = new ProbeSender(commandTrackPlayer.Uid);
+    commandTrackPlayer.Connection = startTarget;
+    var startResponses = await TrackResponses(async () =>
+    {
+        await new CommandMission().StartMission(new CommandArg($"start {startId}", startSender, startTarget));
+    });
+    commandTrackPlayer.Connection = null;
+    Check("/mission start pushes exactly one tracker response and persists the requested main as the track",
+        startId > 0 && startResponses.Length == 1 && startResponses[0].TrackMissionId == (uint)startId &&
+        commandTrackPlayer.MissionManager.Data.TrackingMainMissionId == startId);
 
     // Classic Simulated Universe command pairs (the CmdID comments in Proto/StarRail.proto): enhance 1819/1875, pick 1804/1888.
     int OpcodeOf(Type handler) => handler.GetCustomAttribute<Opcode>()!.CmdId;
@@ -4419,6 +4538,23 @@ using (var diceClientPeer = new KcpConversation(endpoint, diceInbound, options))
 }
 
 await CustomConfigFilesRegression.Run(repository, Check);
+
+// Repairing an invalid tracked id must persist the cleared value even when no other manager dirties
+// the uid in the same cycle.
+{
+    var dirtyUids = (HashSet<int>)typeof(DatabaseHelper)
+        .GetField("DirtyUids", BindingFlags.Static | BindingFlags.NonPublic)!.GetValue(null)!;
+    var repairPlayer = new PlayerInstance(60090);
+    await repairPlayer.InitializeAsync();
+    repairPlayer.MissionManager!.Data.EnableMissionOverride = true;
+    repairPlayer.MissionManager.Data.TrackingMainMissionId = 899999;
+    dirtyUids.Clear();
+    var report = await repairPlayer.MissionManager.RepairStalledMainMissions(sendPacket: false);
+    Check("repairing an invalid tracker marks the player dirty when no mission changed",
+        repairPlayer.MissionManager.Data.TrackingMainMissionId == 0 &&
+        report.Changed && dirtyUids.Contains(repairPlayer.Uid));
+}
+
 Console.WriteLine($"Login/scene regression: {checks} checks, {failures.Count} failures. Temporary artifacts: {scratch}");
 Environment.ExitCode = failures.Count == 0 ? 0 : 1;
 

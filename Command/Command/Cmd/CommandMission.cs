@@ -309,9 +309,9 @@ public class CommandMission : ICommand
                 await arg.SendMsg(I18NManager.Translate("Game.Command.Mission.MissionEnabledForPlayer"));
             }
 
+            // ReAcceptMainMission persists the new track and pushes the tracker response itself;
+            // writing it here again would emit a second response for one command.
             await player.MissionManager.ReAcceptMainMission(missionId);
-            player.MissionManager.Data.TrackingMainMissionId = missionId;
-            DatabaseHelper.MarkDirty(player.Uid);
             await arg.SendMsg(I18NManager.Translate("Game.Command.Mission.StartFromMission", missionId.ToString()));
 
             if (!wasEnabled)
