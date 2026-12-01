@@ -31,6 +31,16 @@ public class PacketGetMissionStatusScRsp : BasePacket
             {
                 proto.UnfinishedMainMissionIdList.Add(item);
             }
+
+            if (player.MissionManager.Data.MainMissionCustomValues.TryGetValue((int)item, out var records) &&
+                records.Count > 0)
+            {
+                proto.MainMissionMcvList.Add(new MainMissionCustomValue
+                {
+                    MainMissionId = item,
+                    CustomValueList = MissionSyncBuilder.BuildCustomValueList(records)
+                });
+            }
         }
 
         player.MissionManager!.NoteMainMissionsReportedFinished(proto.FinishedMainMissionIdList);
