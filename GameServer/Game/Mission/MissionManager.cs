@@ -331,11 +331,21 @@ public partial class MissionManager(PlayerInstance player) : BasePlayerManager<M
                     main.Type is MainMissionTypeEnum.Branch or MainMissionTypeEnum.Gap;
 
         var satisfied = main.IsDisplayOnlyGap || empty ||
-                        (gate.Count > 0 && gate.All(x => GetSubMissionStatus(x) == MissionPhaseEnum.Finish));
+                        (gate.Count > 0 && gate.All(IsSubMissionSettled));
         if (!satisfied) return false;
 
         await FinishMainMission(mainId);
         return Data.GetMainMissionStatus(mainId) == MissionPhaseEnum.Finish;
+    }
+
+    /// <summary>
+    ///     Whether a sub-mission no longer holds its main mission open. Cancel is terminal (a deleted sub can
+    ///     be neither accepted nor finished again), so a finish gate that lists one would never be met if only
+    ///     Finish counted. SubMissionFinishCnt counts Cancel the same way.
+    /// </summary>
+    private bool IsSubMissionSettled(int subMissionId)
+    {
+        return GetSubMissionStatus(subMissionId) is MissionPhaseEnum.Finish or MissionPhaseEnum.Cancel;
     }
 
     private bool HasRunningSubMission(int mainMissionId)
@@ -491,7 +501,10 @@ public partial class MissionManager(PlayerInstance player) : BasePlayerManager<M
     public async ValueTask DeleteSubMission(int missionId)
     {
         if (!Enabled || missionId <= 0) return;
-        if (Data.GetSubMissionStatus(missionId) == MissionPhaseEnum.None) return;
+        // Only a running sub (or one deleted before) is cancelled. A finished sub keeps its Finish state:
+        // moving it to Cancel would drop it from FinishedSubMissionIds and flip every check that relies on it.
+        var status = Data.GetSubMissionStatus(missionId);
+        if (status is MissionPhaseEnum.None or MissionPhaseEnum.Finish) return;
 
         Data.SetSubMissionStatus(missionId, MissionPhaseEnum.Cancel);
         Data.SubMissionProgressDict.Remove(missionId, out _);
@@ -562,7 +575,7 @@ public partial class MissionManager(PlayerInstance player) : BasePlayerManager<M
         var shouldFinish = true;
         mainMission.MissionInfo?.FinishSubMissionList.ForEach(id =>
         {
-            if (GetSubMissionStatus(id) != MissionPhaseEnum.Finish) shouldFinish = false;
+            if (!IsSubMissionSettled(id)) shouldFinish = false;
         });
 
         foreach (var nextMission in GetRunningSubMissionList())

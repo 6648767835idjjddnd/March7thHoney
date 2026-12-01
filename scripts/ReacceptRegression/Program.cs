@@ -85,6 +85,52 @@ Check("ReAccept clears the restarted submission's progress",
 Check("ReAccept leaves another mission's progress untouched",
     mission.Data.SubMissionProgressDict.GetValueOrDefault(otherSub) == 5);
 
+// delSubMission: a finished sub stays finished, and a cancelled sub does not hold the main's finish gate open.
+{
+    const int branchMain = 990010, keptSub = 990011, deletedSub = 990012, doneSub = 990013;
+    var info = new MissionInfo { MainMissionID = branchMain };
+    var main = new MainMissionExcel { MainMissionID = branchMain };
+    typeof(MainMissionExcel).GetProperty(nameof(MainMissionExcel.MissionInfo))!.SetValue(main, info);
+    main.SubMissionIds = [keptSub, deletedSub, doneSub];
+    GameData.MainMissionData[branchMain] = main;
+    foreach (var id in main.SubMissionIds)
+    {
+        var sub = new SubMissionInfo { ID = id, MainMissionID = branchMain, FinishType = MissionFinishTypeEnum.Talk };
+        info.SubMissionList.Add(sub);
+        info.FinishSubMissionList.Add(id);
+        GameData.SubMissionInfoData[id] = new SubMissionData(id)
+        {
+            MainMissionId = branchMain,
+            MainMissionInfo = info,
+            SubMissionInfo = sub
+        };
+    }
+
+    // Finishing the main mission pays its reward through the inventory.
+    typeof(PlayerInstance).GetProperty(nameof(PlayerInstance.InventoryManager))!.SetValue(player,
+        new March7thHoney.GameServer.Game.Inventory.InventoryManager(player));
+    mission.Data.SetMainMissionStatus(branchMain, MissionPhaseEnum.Accept);
+    mission.Data.SetSubMissionStatus(keptSub, MissionPhaseEnum.Accept);
+    mission.Data.SetSubMissionStatus(deletedSub, MissionPhaseEnum.Accept);
+    mission.Data.SetSubMissionStatus(doneSub, MissionPhaseEnum.Finish);
+
+    await mission.DeleteSubMission(doneSub);
+    Check("Deleting a finished submission leaves it finished",
+        mission.GetSubMissionStatus(doneSub) == MissionPhaseEnum.Finish &&
+        mission.Data.FinishedSubMissionIds.Contains(doneSub) &&
+        !mission.Data.CancelledSubMissionIds.Contains(doneSub));
+    await mission.DeleteSubMission(deletedSub);
+    Check("Deleting a running submission cancels it",
+        mission.GetSubMissionStatus(deletedSub) == MissionPhaseEnum.Cancel);
+    await mission.DeleteSubMission(990019);
+    Check("Deleting a submission that was never accepted is a no-op",
+        mission.GetSubMissionStatus(990019) == MissionPhaseEnum.None);
+    await mission.FinishSubMission(keptSub);
+    Check("A cancelled submission in the finish gate does not block the main mission",
+        mission.GetSubMissionStatus(keptSub) == MissionPhaseEnum.Finish &&
+        mission.GetMainMissionStatus(branchMain) == MissionPhaseEnum.Finish);
+}
+
 Console.WriteLine($"Reaccept regression checks: {checks}, failures: {failures.Count}");
 try { Directory.Delete(scratch, true); } catch (IOException) { }
 return failures.Count == 0 ? 0 : 1;
