@@ -4,11 +4,13 @@ using March7thHoney.Data.Config;
 using March7thHoney.Data.Config.Scene;
 using March7thHoney.Data.Config.Task;
 using March7thHoney.Data.Excel;
+using March7thHoney.Enums.Avatar;
 using March7thHoney.Enums.Mission;
 using March7thHoney.Enums.Scene;
 using March7thHoney.Enums.Task;
 using March7thHoney.GameServer.Game.Avatar;
 using March7thHoney.GameServer.Game.Player;
+using March7thHoney.GameServer.Game.Player.Components;
 using March7thHoney.GameServer.Game.Scene;
 using March7thHoney.GameServer.Game.Scene.Entity;
 using March7thHoney.Proto;
@@ -209,6 +211,28 @@ public class LevelTask(PlayerInstance player)
 
         await ValueTask.CompletedTask;
 
+        return null;
+    }
+
+    /// <summary>
+    ///     Records the authoritative session state for a FakePlayer control handover. The visual handover and the
+    ///     client-side position/movement hints stay with the client's own level graph: this server has neither a
+    ///     FakePlayer entity nor a remote-control packet, so no state is created or sent beyond the component.
+    /// </summary>
+    public async ValueTask<object?> PlayerRemoteControlOtherEntity(TaskConfigInfo act, SubMissionData subMission,
+        GroupInfo? group = null)
+    {
+        await ValueTask.CompletedTask;
+
+        if (act is not PlayerRemoteControlOtherEntity remote || remote.SpecialNPCID <= 0) return null;
+        var state = Player.GetComponentOrDefault<RemoteControlComponent>();
+        if (state == null) return null; // level tasks cannot run before the player's components are wired
+
+        state.RemoteControlledNpcId = remote.SpecialNPCID;
+        state.RemoteControlSubMissionId = subMission?.SubMissionInfo?.ID ?? 0;
+        // Scene/group graphs pass a zero sub-mission; their main id is also zero and they are released by
+        // scene teardown rather than by mission completion.
+        state.RemoteControlMainMissionId = subMission?.MainMissionId ?? 0;
         return null;
     }
 
@@ -618,6 +642,20 @@ public class LevelTask(PlayerInstance player)
     #endregion
 
     #region Task Condition
+
+    /// <summary>Evaluates the graph's ByHeroGender predicate against the player's Trailblazer gender.</summary>
+    public async ValueTask<object?> ByHeroGender(TaskConfigInfo act, SubMissionData subMission,
+        GroupInfo? group = null)
+    {
+        await ValueTask.CompletedTask;
+
+        if (act is not ByHeroGender byGender) return false;
+        var current = Player.Data.CurrentGender == Gender.Man
+            ? GenderTypeEnum.GENDER_MAN
+            : GenderTypeEnum.GENDER_WOMAN;
+        var matches = byGender.Gender == current;
+        return byGender.Inverse ? !matches : matches;
+    }
 
     public async ValueTask<object?> ByCompareSubMissionState(TaskConfigInfo act, SubMissionData subMission,
         GroupInfo? group = null)

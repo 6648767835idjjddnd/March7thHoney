@@ -13,6 +13,7 @@ using March7thHoney.GameServer.Game.DailyActive;
 using March7thHoney.GameServer.Game.Mission.FinishAction;
 using March7thHoney.GameServer.Game.Mission.FinishType;
 using March7thHoney.GameServer.Game.Player;
+using March7thHoney.GameServer.Game.Player.Components;
 using March7thHoney.GameServer.Game.Scene;
 using March7thHoney.GameServer.Game.Scene.Entity;
 using March7thHoney.GameServer.Game.LevelTasks;
@@ -170,6 +171,8 @@ public partial class MissionManager(PlayerInstance player) : BasePlayerManager<M
 
         GameData.MainMissionData.TryGetValue(missionId, out var mission);
         if (mission == null) return [];
+        // Re-accepting abandons this mission's current run, so its handover must not survive the reset.
+        Player.GetComponentOrDefault<RemoteControlComponent>()?.ClearRemoteControl(missionId);
         MissionSync sync = new();
 
         foreach (var subMission in mission.SubMissionIds.Where(id => !IsCompletedActivitySubMission(id)))
@@ -458,6 +461,9 @@ public partial class MissionManager(PlayerInstance player) : BasePlayerManager<M
                     });
                 }
 
+        // Release this mission's handover before accepting successors: an accepted successor can start a new
+        // handover in the same completion pass, and a later unscoped clear would erase it.
+        Player.GetComponentOrDefault<RemoteControlComponent>()?.ClearRemoteControl(missionId);
         var mainSync = await AcceptMainMissionByCondition(false);
         MissionSyncBuilder.Merge(sync, mainSync);
 
