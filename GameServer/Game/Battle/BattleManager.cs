@@ -231,9 +231,21 @@ public class BattleManager(PlayerInstance player) : BasePlayerManager(player)
         Player.SceneInstance?.OnEnterStage();
     }
 
+    /// <summary>
+    ///     Stage for an event id passed to StartStage. The two direct StageConfig keys keep their priority:
+    ///     PlaneEvent rows are keyed by EventID * 10 + WorldLevel, so an event id can equal the key of an
+    ///     unrelated plane event, and looking that table up first would start the other event's stage.
+    /// </summary>
+    public static bool TryResolveStartStage(int eventId, int resolveLevel, out StageConfigExcel? stage)
+    {
+        if (GameData.StageConfigData.TryGetValue(eventId, out stage)) return true;
+        if (GameData.StageConfigData.TryGetValue(eventId * 10 + resolveLevel, out stage)) return true;
+        return TryResolveStageFromEvent(eventId, resolveLevel, out stage);
+    }
+
     private StageConfigExcel? ResolveStageForEvent(int eventId, int resolveLevel)
     {
-        if (TryResolveStageFromEvent(eventId, resolveLevel, out var stageConfig) && stageConfig != null)
+        if (TryResolveStartStage(eventId, resolveLevel, out var stageConfig) && stageConfig != null)
             return stageConfig;
 
         var floorInfo = Player.SceneInstance?.FloorInfo;
@@ -248,7 +260,7 @@ public class BattleManager(PlayerInstance player) : BasePlayerManager(player)
                     floorInfo.Groups.TryGetValue(gid, out var g) && g.RelatedBattleId.Contains(eventId)))
                 continue;
 
-            if (TryResolveStageFromEvent(sub.ParamInt1, resolveLevel, out stageConfig) && stageConfig != null)
+            if (TryResolveStartStage(sub.ParamInt1, resolveLevel, out stageConfig) && stageConfig != null)
                 return stageConfig;
         }
 

@@ -388,6 +388,27 @@ internal static class MainFixRegression
             check("40571001 G5 loads for 105470307 and StartStage(20571084) resolves StageWin 20571085x",
                 g5Loaded && battleStageId.ToString().StartsWith("20571085"));
         }
+        {
+            // Synthetic rows: event 99000015 has its own stage and also equals the PlaneEvent key of event
+            // 9900001 at world level 5; event 99000020 is only reachable through its PlaneEvent row.
+            const int collidingEvent = 99000015, otherStage = 99000016, planeOnlyEvent = 99000020;
+            GameData.StageConfigData[collidingEvent] = new March7thHoney.Data.Excel.StageConfigExcel { StageID = collidingEvent };
+            GameData.StageConfigData[otherStage] = new March7thHoney.Data.Excel.StageConfigExcel { StageID = otherStage };
+            GameData.PlaneEventData[collidingEvent] = new March7thHoney.Data.Excel.PlaneEventExcel
+                { EventID = 9900001, WorldLevel = 5, StageID = otherStage };
+            GameData.PlaneEventData[planeOnlyEvent * 10] = new March7thHoney.Data.Excel.PlaneEventExcel
+                { EventID = planeOnlyEvent, WorldLevel = 0, StageID = otherStage };
+            check("StartStage keeps the direct StageConfig lookup ahead of a colliding PlaneEvent key",
+                March7thHoney.GameServer.Game.Battle.BattleManager.TryResolveStartStage(collidingEvent, 0,
+                    out var directStage) && directStage?.StageID == collidingEvent);
+            check("StartStage still falls back to PlaneEvent when no StageConfig key matches",
+                March7thHoney.GameServer.Game.Battle.BattleManager.TryResolveStartStage(planeOnlyEvent, 0,
+                    out var planeStage) && planeStage?.StageID == otherStage);
+            GameData.StageConfigData.Remove(collidingEvent);
+            GameData.StageConfigData.Remove(otherStage);
+            GameData.PlaneEventData.Remove(collidingEvent);
+            GameData.PlaneEventData.Remove(planeOnlyEvent * 10);
+        }
         player.Connection = null;
 
         await HeadFrameDisplay(scratch, peer, check, capture);
