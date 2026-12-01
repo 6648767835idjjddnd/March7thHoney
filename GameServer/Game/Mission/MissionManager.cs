@@ -12,6 +12,7 @@ using March7thHoney.GameServer.Game.Battle;
 using March7thHoney.GameServer.Game.DailyActive;
 using March7thHoney.GameServer.Game.Mission.FinishAction;
 using March7thHoney.GameServer.Game.Mission.FinishType;
+using March7thHoney.GameServer.Game.Mission.FinishType.Handler;
 using March7thHoney.GameServer.Game.Player;
 using March7thHoney.GameServer.Game.Scene;
 using March7thHoney.GameServer.Game.Scene.Entity;
@@ -419,6 +420,7 @@ public partial class MissionManager(PlayerInstance player) : BasePlayerManager<M
             {
                 await Player.SceneInstance.SyncGroupInfo();
                 await EnsureRunningKillMonsterTargetsVisible();
+                await EnsureRunningFiveDimEntryPropsOpen();
                 await SyncStartedKillMonsterSceneSnapshot(sync);
             }
         }
@@ -481,6 +483,7 @@ public partial class MissionManager(PlayerInstance player) : BasePlayerManager<M
             await Player.SceneInstance.SyncGroupInfo();
             await LoadRunningMissionGroupsForCurrentFloor();
             await EnsureRunningKillMonsterTargetsVisible();
+            await EnsureRunningFiveDimEntryPropsOpen();
             await SyncStartedKillMonsterSceneSnapshot(sync);
         }
 
@@ -559,6 +562,7 @@ public partial class MissionManager(PlayerInstance player) : BasePlayerManager<M
             await Player.SceneInstance.SyncGroupInfo();
             await LoadRunningMissionGroupsForCurrentFloor();
             await EnsureRunningKillMonsterTargetsVisible();
+            await EnsureRunningFiveDimEntryPropsOpen();
             await SyncStartedKillMonsterSceneSnapshot(sync);
         }
 
@@ -583,7 +587,12 @@ public partial class MissionManager(PlayerInstance player) : BasePlayerManager<M
 
         foreach (var nextMission in GetRunningSubMissionList())
         {
-            FinishTypeHandlers.TryGetValue(nextMission.FinishType, out var handler);
+            var finishType = FinishTypeHandlers.ContainsKey(nextMission.FinishType)
+                ? nextMission.FinishType
+                : MissionHandlerGroupPropertyValue.MatchesMission(nextMission)
+                    ? MissionFinishTypeEnum.GroupPropertyValue
+                    : nextMission.FinishType;
+            FinishTypeHandlers.TryGetValue(finishType, out var handler);
             if (handler != null) await handler.HandleMissionFinishType(Player, nextMission, null);
         }
 
@@ -785,7 +794,9 @@ public partial class MissionManager(PlayerInstance player) : BasePlayerManager<M
     {
         FinishTypeHandlers.TryGetValue(finishType, out var handler);
         foreach (var mission in GetRunningSubMissionList())
-            if (mission.FinishType == finishType)
+            if (mission.FinishType == finishType ||
+                (finishType is MissionFinishTypeEnum.GroupPropertyValue or MissionFinishTypeEnum.FiveDimFinish &&
+                 MissionHandlerGroupPropertyValue.MatchesMission(mission)))
                 if (handler != null)
                     await handler.HandleMissionFinishType(Player, mission, arg);
 
@@ -1552,6 +1563,56 @@ public partial class MissionManager(PlayerInstance player) : BasePlayerManager<M
         }
 
         await ApplyRunningMissionPropStates();
+        await EnsureRunningFiveDimEntryPropsOpen();
+    }
+
+    /// <summary>
+    ///     Opens the entry pipes of the FiveDim (LittleGame) groups that a running sub-mission of the current floor
+    ///     points at. The level graphs that open them are missing from the client export. Observed on a 4.7.0 client
+    ///     for 20571001 G134 / G135 (105470106, 105470206) and 20572001 G9 (105470618); only FiveDimFinish
+    ///     sub-missions and FloorSavedValue sub-missions backed by an LG_ group property select a group, so an
+    ///     ordinary GroupPropertyValue objective does not open props.
+    /// </summary>
+    public async ValueTask EnsureRunningFiveDimEntryPropsOpen()
+    {
+        if (!Enabled) return;
+        var scene = Player.SceneInstance;
+        if (scene == null) return;
+
+        HashSet<int> targetGroupIds = [];
+        foreach (var info in GetRunningSubMissionList())
+        {
+            if (info.LevelFloorID != 0 && info.LevelFloorID != scene.FloorId) continue;
+
+            if (MissionHandlerGroupPropertyValue.IsFiveDimMission(info) && info.ParamInt1 > 0)
+            {
+                targetGroupIds.Add(info.ParamInt1);
+            }
+            else if (info.FinishType == MissionFinishTypeEnum.FloorSavedValue &&
+                     !string.IsNullOrEmpty(info.ParamStr1) && scene.FloorInfo != null)
+            {
+                var targetNorm = Scene.SceneInstance.NormalizeFloorSavedValueKey(info.ParamStr1);
+                foreach (var group in scene.FloorInfo.Groups.Values)
+                {
+                    if (group.GroupPropertyMap.Values.Any(p =>
+                            Scene.SceneInstance.TryExtractNormalizedLittleGameKey(p.Name) == targetNorm))
+                        targetGroupIds.Add(group.Id);
+                }
+            }
+        }
+
+        foreach (var groupId in targetGroupIds)
+        {
+            foreach (var prop in scene.GetEntitiesInGroup<EntityProp>(groupId))
+            {
+                var isEntryPipe = prop.PropInfo.PropID is 105005 or 105006 ||
+                                  (prop.PropInfo.PropID == 105032 && prop.InstId == 300001 &&
+                                   prop.State == PropStateEnum.Locked);
+                if (!isEntryPipe) continue;
+                if (prop.State is PropStateEnum.Closed or PropStateEnum.Locked)
+                    await prop.SetState(PropStateEnum.Open);
+            }
+        }
     }
 
     public async ValueTask ApplyRunningRaidSceneTransfers()

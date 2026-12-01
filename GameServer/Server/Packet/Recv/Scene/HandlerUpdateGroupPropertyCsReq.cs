@@ -24,8 +24,11 @@ public class HandlerUpdateGroupPropertyCsReq : Handler<UpdateGroupPropertyCsReq>
         }
 
         // update group property
-        var res = await scene.UpdateGroupProperty((int)req.GroupId, req.PropertyName, req.OLBEPIBLDBD);
+        var res = await scene.UpdateGroupProperty((int)req.GroupId, req.PropertyName, req.OLBEPIBLDBD,
+            deferFollowUp: true);
         await connection.SendPacket(new PacketUpdateGroupPropertyScRsp(res, req));
+        // Finishing a sub-mission can sync or teleport; the client gets the answer to its own request first.
+        await scene.HandleGroupPropertyFollowUp(res);
     }
 }
 

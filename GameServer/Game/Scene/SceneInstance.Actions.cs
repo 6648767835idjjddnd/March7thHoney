@@ -21,8 +21,14 @@ public partial class SceneInstance
 {
     #region Scene Actions
 
+    /// <param name="callEvent">
+    ///     False for level-graph writes (RainbowSceneComponent): no GroupPropertyUpdated event and no follow-up.
+    /// </param>
+    /// <param name="deferFollowUp">
+    ///     True when the caller runs <see cref="HandleGroupPropertyFollowUp" /> itself, after sending its response.
+    /// </param>
     public async ValueTask<GroupPropertyRefreshData> UpdateGroupProperty(int groupId, string name, int value,
-        bool callEvent = true)
+        bool callEvent = true, bool deferFollowUp = false)
     {
         // save
         if (!Player.SceneData!.GroupPropertyData.TryGetValue(FloorId, out var groupData))
@@ -45,6 +51,7 @@ public partial class SceneInstance
 
         var oldValue = propertyData.GetValueOrDefault(name, property.DefaultValue);
         propertyData[name] = value;
+        March7thHoney.Database.DatabaseHelper.MarkDirty(Player.Uid);
         // notify
         var res = new GroupPropertyRefreshData(groupId, name, oldValue, value);
         await Player.SendPacket(
@@ -57,8 +64,74 @@ public partial class SceneInstance
             foreach (var key in group.ControlFloorSavedValue)
                 await UpdateFloorSavedValue(key, value);
 
+        if (callEvent && !deferFollowUp) await HandleGroupPropertyFollowUp(res);
+
         return res;
     }
+
+    private const int CrystalBallFloorId = 20572001;
+    private const int CrystalBallGroupId = 14;
+
+    /// <summary>
+    ///     Mirrors a changed group property into the floor saved values that depend on it and re-evaluates the
+    ///     sub-missions that compare group properties. This can finish a sub-mission (sync, teleport), so a request
+    ///     handler runs it after its response.
+    /// </summary>
+    public async ValueTask HandleGroupPropertyFollowUp(GroupPropertyRefreshData data)
+    {
+        if (FloorInfo?.Groups.GetValueOrDefault(data.GroupId)?.GroupPropertyMap.Values
+                .Any(x => x.Name == data.PropertyName) != true) return;
+
+        // The graph that copies the crystal ball state is missing from the client export. Seen on a 4.7.0 client
+        // only on 20572001 G14, where sub-mission 105470609 waits for FSV_StageState_01.
+        if (FloorId == CrystalBallFloorId && data.GroupId == CrystalBallGroupId &&
+            data.PropertyName == "CrystalBall_State_GP")
+            await UpdateFloorSavedValue("FSV_StageState_01", data.NewValue);
+
+        await SyncLittleGameFloorSavedValue(data.GroupId, data.PropertyName, data.NewValue);
+        await Player.MissionManager!.HandleFinishType(MissionFinishTypeEnum.GroupPropertyValue);
+        await Player.MissionManager!.HandleFinishType(MissionFinishTypeEnum.FiveDimFinish);
+    }
+
+    // LG_<id>_<key> is mirrored into the floor saved value named after <key> (seen on 20572001 G9:
+    // LG_110001_MusicLevelFinished for sub-mission 105470618). <id> is not a group ID: 20571001 G134 and G135 both
+    // declare LG_110001_* properties, and nothing shows that they share one floor value, so the value is mirrored
+    // only while a single group of the floor declares that key.
+    private async ValueTask SyncLittleGameFloorSavedValue(int groupId, string propertyName, int value)
+    {
+        if (FloorInfo == null) return;
+        var target = TryExtractNormalizedLittleGameKey(propertyName);
+        if (target == null) return;
+
+        var targets = FloorInfo.FloorSavedValue
+            .Where(fsv => !string.IsNullOrEmpty(fsv.Name) && NormalizeFloorSavedValueKey(fsv.Name) == target)
+            .Select(fsv => fsv.Name)
+            .ToList();
+        if (targets.Count == 0) return;
+
+        var sharedWithAnotherGroup = FloorInfo.Groups.Values.Any(group =>
+            group.Id != groupId &&
+            group.GroupPropertyMap.Values.Any(p => TryExtractNormalizedLittleGameKey(p.Name) == target));
+        if (sharedWithAnotherGroup) return;
+
+        foreach (var fsvName in targets)
+            await UpdateFloorSavedValue(fsvName, value);
+    }
+
+    internal static string? TryExtractNormalizedLittleGameKey(string propertyName)
+    {
+        if (!propertyName.StartsWith("LG_", StringComparison.Ordinal)) return null;
+        var secondUnderscore = propertyName.IndexOf('_', 3);
+        if (secondUnderscore <= 3 || secondUnderscore + 1 >= propertyName.Length) return null;
+        var normalized = NormalizeLittleGameKey(propertyName[(secondUnderscore + 1)..]);
+        return normalized.Length > 0 ? normalized : null;
+    }
+
+    internal static string NormalizeLittleGameKey(string key) =>
+        key.ToLowerInvariant().Replace("finished", "finish");
+
+    internal static string NormalizeFloorSavedValueKey(string name) =>
+        NormalizeLittleGameKey(name.StartsWith("FSV_", StringComparison.OrdinalIgnoreCase) ? name[4..] : name);
 
     public async ValueTask UpdateFloorSavedValue(string name, int value)
     {
@@ -71,6 +144,7 @@ public partial class SceneInstance
         if (FloorInfo?.FloorSavedValue.All(x => x.Name != name) == true) return; // not exist
 
         floorSavedData[name] = value;
+        March7thHoney.Database.DatabaseHelper.MarkDirty(Player.Uid);
 
         await Player.SendPacket(new PacketUpdateFloorSavedValueNotify(name, value, Player));
         await Player.MissionManager!.HandleFinishType(MissionFinishTypeEnum.FloorSavedValue);
