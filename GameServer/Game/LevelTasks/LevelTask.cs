@@ -196,6 +196,9 @@ public class LevelTask(PlayerInstance player)
     {
         var info = subMission.SubMissionInfo;
         if (info is not { FinishType: MissionFinishTypeEnum.EnterFloor, ParamInt2: > 0 }) return null;
+        // The transfer moves between floors of the raid the player is in. Outside a raid the sub-mission can
+        // still be running (a saved leave keeps it), and loading a raid floor then falls back to the default spawn.
+        if (Player.RaidManager is not { Data.CurRaidId: not 0 }) return null;
 
         var entrance = Mission.MissionManager.FindEntranceForFloor(info.ParamInt2);
         if (entrance == null || Player.Data.FloorId == entrance.FloorID) return null;

@@ -425,6 +425,17 @@ internal static class MainFixRegression
                 raidTransferTask != null && player.Data.FloorId == 40571002 &&
                 player.MissionManager.GetSubMissionStatus(105470310) == MissionPhaseEnum.Finish);
             player.RaidManager.Data.CurRaidId = 0;
+            // A saved leave keeps the sub-mission running outside the raid; the transfer must then stay put
+            // instead of loading a raid floor without a raid.
+            player.MissionManager.Data.SetSubMissionStatus(105470310, MissionPhaseEnum.Accept);
+            await player.EnterScene(PlayerInstance.DefaultSpawnEntryId, 0, false);
+            var floorOutsideRaid = player.Data.FloorId;
+            if (raidTransferTask != null)
+                await player.TaskManager!.LevelTask.RaidSceneTransfer(raidTransferTask, raidTransferSub);
+            check("RaidSceneTransfer does nothing while no raid is active",
+                player.Data.FloorId == floorOutsideRaid &&
+                player.MissionManager.GetSubMissionStatus(105470310) == MissionPhaseEnum.Accept);
+            player.MissionManager.Data.SetSubMissionStatus(105470310, MissionPhaseEnum.Finish);
         }
         if (GameData.RaidConfigData.ContainsKey(4057300) &&
             GameData.MainMissionData.ContainsKey(1054705) &&
