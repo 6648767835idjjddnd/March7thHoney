@@ -350,6 +350,9 @@ internal static class MainFixRegression
                 .FirstOrDefault(prop => prop.InstId == 300002);
             check("running FiveDim mission 105470106 auto-opens G134 entry pipe 300001 without opening exit pipe 300002",
                 fdEntryPipe?.State == PropStateEnum.Open && fdExitPipe?.State != PropStateEnum.Open);
+            await player.SceneInstance.UpdateGroupProperty(134, "LG_110001_Finish", 2, false);
+            check("a level-graph group property write (callEvent: false) does not evaluate sub-mission 105470106",
+                player.MissionManager.GetSubMissionStatus(105470106) == MissionPhaseEnum.Accept);
             await player.SceneInstance.UpdateGroupProperty(134, "LG_110001_Finish", 2);
             check("FiveDimFinish sub-mission 105470106 completes when LG_110001_Finish reaches 2",
                 fdSub.SubMissionInfo != null &&

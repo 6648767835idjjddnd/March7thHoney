@@ -109,7 +109,7 @@ public partial class SceneInstance
         if (exposeActivityEntries)
             foreach (var value in FloorInfo?.FloorSavedValue ?? [])
                 if (value.DefaultValue == 0 && !value.Name.Contains("_IsHidden") && !persisted.ContainsKey(value.Name)
-                    && !(missionEnabled && IsMainMissionStateValue(value.Name)))
+                    && !(missionEnabled && IsMainMissionStateValue(FloorId, value.Name)))
                     result[value.Name] = 1;
 
         foreach (var (key, value) in persisted)
@@ -118,12 +118,16 @@ public partial class SceneInstance
         return result;
     }
 
-    private static bool IsMainMissionStateValue(string name)
+    // FSV_FinishMainLine* / FSV_LockMainLine* name main story progress, so they follow the same rule on every floor.
+    // FSV_Final* does not name its owner; it is left to the story only on the FiveDim floors where forcing it was
+    // seen to break the 4.7 main story (20571001, 20572001) and keeps the activity default elsewhere.
+    private static bool IsMainMissionStateValue(int floorId, string name)
     {
         return name is "SceneStateByMainMission" or "WorldStateByMainMission" ||
                name.StartsWith("FSV_FinishMainLine", StringComparison.OrdinalIgnoreCase) ||
                name.StartsWith("FSV_LockMainLine", StringComparison.OrdinalIgnoreCase) ||
-               name.StartsWith("FSV_Final", StringComparison.OrdinalIgnoreCase);
+               (floorId is 20571001 or 20572001 &&
+                name.StartsWith("FSV_Final", StringComparison.OrdinalIgnoreCase));
     }
 
     // Initial snapshots and LOADED notifications must describe the same complete group.
