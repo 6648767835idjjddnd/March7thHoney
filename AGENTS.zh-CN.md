@@ -113,6 +113,7 @@ NativeAOT 发布使用项目定义的 `-p:DoAot=true`，不要全局传入 `-p:P
 | 源生成器的输出、增量缓存与诊断 | `dotnet run --project scripts/SourceGenRegression/SourceGenRegression.csproj -c Release` | 不需要资源；有意改变输出时追加 `-- --update` 重写期望文件并审查差异；预期 `failures: 0` |
 | 物品移除、商店购买、合成与使用物品 | `dotnet run --project scripts/InventoryRegression/InventoryRegression.csproj -c Release` | 不需要资源（合成测试数据）；临时 SQLite；预期 `failures: 0` |
 | 每日实训、活跃度档位、每日委托及事件型任务完成条件 | `dotnet run --project scripts/DailyActiveRegression/DailyActiveRegression.csproj -c Release` | 临时 SQLite；读取 `Config/Resource.bin` 副本（需含每日实训表，可用 `--cache` 指定）；预期 `failures: 0` |
+| 任务解锁条件、重接受、自定义值、故事线、试用角色、远程操控与机关关卡图、关卡图谓词 | `dotnet run --project scripts/<Suite>/<Suite>.csproj -c Release`，`<Suite>` 取 `UnlockRegression`、`ReacceptRegression`、`CustomValueRegression`、`StoryLineLifecycleRegression`、`TrialAvatarRegression`、`RemoteControlRegression`、`MissionGraphRegression`、`PredicateRegression` | 不需要资源（合成测试数据）；均由 `scripts/verify-security.py` 运行；预期 0 失败 |
 
 - 具体覆盖和预期日志见 `docs/testing/` 下对应文档。以进程退出码和最终失败汇总判断结果；模拟异常会产生预期错误日志。
 - 行为修复优先在对应回归程序中增加能复现问题的检查，验证外部结果、状态变化或消息内容；根据问题覆盖重复请求、非法输入、空数据和兼容路径。
