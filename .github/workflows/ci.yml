@@ -27,8 +27,7 @@ jobs:
       - uses: actions/setup-dotnet@v6
         with:
           global-json-file: global.json
-      - name: Check the language of new comments
-        if: github.event_name == 'pull_request'
+      - name: Check the language of new comment
         run: python3 scripts/check-comments.py --base HEAD^1
       # NuGet audit findings stay warnings: an advisory published later must not fail unrelated changes.
       - name: Build with warnings as errors
@@ -41,7 +40,6 @@ jobs:
 
   publish:
     name: Publish ${{ matrix.rid }}
-    if: github.event_name == 'push'
     needs: verify
     runs-on: ubuntu-latest
     timeout-minutes: 20
